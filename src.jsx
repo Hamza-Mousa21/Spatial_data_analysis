@@ -226,7 +226,7 @@ function App(){
   async function ask(e){
     e.preventDefault();setBusy(true);setAnswer('');
     try{
-      const result=await api('assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question})});
+      const result=await api('assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question,startNode,startCoord})});
       setAnswer(result.answer);
       if(result.map?.truck){
         selectTruck(result.map.truck,result.map.wave,result.map.trip);

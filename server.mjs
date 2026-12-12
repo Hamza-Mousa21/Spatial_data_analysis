@@ -30,6 +30,7 @@ const SYSTEM_PROMPT = `
 10. عند التحقق من مسار شاحنة قديم استخدم verify_truck_route، وعند السؤال عن الحاويات والسكان استخدم get_container_summary.
 11. لا تخترع حالة الوقفات، ولا تدّع أنك عرضت نتيجة على الخريطة إذا لم ترجع الأداة بيانات مكانية صالحة.
 12. تستطيع عرض أي شيء على الخريطة بالأدوات: المناطق (get_service_areas)، مسار منطقة (get_area_collection_route)، مسار شاحنة (get_truck_route)، أقصر طريق بين عقدتين (find_shortest_route)، أقصر طريق من شارع إلى منطقة (shortest_path_from_street_to_area)، أقصر طريق بين نقطتين (shortest_path_between_points)، أقرب عقدة إلى نقطة (nearest_road_node)، مواقع الحاويات (get_bin_sites)، مقارنة التغطية (compare_coverage)، وجهات التفريغ (get_disposal_destinations). الخريطة ترسم نتيجة الأداة تلقائيًا، فاذكر ما عرضته بجملة واحدة.
+14. إذا ذكر المستخدم "موقع البداية" أو "نقطة البداية"، فاستخدم find_shortest_route مع عقدة البداية (من الملاحظة في السؤال) كـ startNode وعقدة المنطقة (nearestNode من get_service_areas) كـ endNode. لا تسأل المستخدم عن العقد؛ الملاحظة تعطيك عقدة البداية. إذا لم يحدد المستخدم نقطة بداية، أخبره أن يحدد نقطة بداية على الخريطة أولاً.
 13. أنت تخطط وتنفذ، لا ترفض مهمة. إذا طلب المستخدم عدد مناطق أو ساعات وردية أو ورديات في اليوم أو سعة شاحنة أو حاوية مختلفة، أعد استدعاء الأداة بهذه القيم ونفّذ الطلب ثم اعرض النتيجة الجديدة على الخريطة. مثال: «قسّم المدينة على 30 منطقة» أو «ماذا لو كانت الوردية 6 ساعات».
 `;
 
@@ -100,7 +101,7 @@ function modelResult(name, result) {
       shiftsPerDay: result.shiftsPerDay,
       totalMinutes: result.totalMinutes,
       totalContainers: result.totalContainers,
-      areas: list.map(({ id, name: label, containers, minutes, trucksAlone, tripsPerDay }) => ({ id, name: label, containers, minutes, trucks: trucksAlone, trips: tripsPerDay })),
+      areas: list.map(({ id, name: label, containers, minutes, trucksAlone, tripsPerDay, nearestNode }) => ({ id, name: label, containers, minutes, trucks: trucksAlone, trips: tripsPerDay, nearestNode })),
     };
   }
   if (name === 'get_area_collection_route') {
@@ -129,7 +130,7 @@ async function answerWithTools(question, request) {
   ];
   let map = null;
   let verification = null;
-  for (let step = 0; step < 4; step++) {
+  for (let step = 0; step < 6; step++) {
     const model = process.env.OLLAMA_MODEL || 'qwen3:4b';
     let response;
     try {
@@ -213,9 +214,12 @@ export async function handleRequest(req,res) {
       }
       const payload = JSON.parse(body);
       if (req.method === 'PATCH') return json(updateProgress(payload));
-      const { question } = payload;
+      const { question, startNode, startCoord } = payload;
       if (typeof question !== 'string' || !question.trim() || question.length > 1000) return json({ error: 'اكتب سؤالًا لحد ١٠٠٠ حرف.' }, 400);
-      return json(await ask(question));
+      let q = question;
+      if (startNode) q += '\n[ملاحظة: نقطة البداية التي اختارها المستخدم على الخريطة هي عقدة ' + startNode + (Array.isArray(startCoord) ? ' (lon ' + startCoord[0] + ', lat ' + startCoord[1] + ')' : '') + '. استخدم هذه العقدة كبداية (startNode) في find_shortest_route، وعقدة المنطقة (nearestNode من get_service_areas) كنهاية (endNode).]';
+      else q += '\n[ملاحظة: المستخدم لم يحدد نقطة بداية على الخريطة.]';
+      return json(await ask(q));
     }
     if (req.method !== 'GET' || url.pathname.startsWith('/api/')) return json({ error: 'المسار غير موجود.' }, 404);
     const relative = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
