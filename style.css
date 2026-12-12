@@ -41,10 +41,12 @@ nav button.current{background:#d8efe6;color:#113b39}
 .area-list summary{font-size:.72rem;font-weight:bold;cursor:pointer}
 .area-actions{display:flex;gap:.3rem;margin:.3rem 0}
 .area-actions button{font-size:.64rem;padding:.15rem .4rem}
-.area-route-casing{fill:none;stroke:#fff;stroke-width:8;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
-.area-route{stroke:#0b5f57;stroke-width:4.6;stroke-dasharray:none}
-.route-arrow{fill:#0b5f57;stroke:#fff;stroke-width:1.2;pointer-events:none}
+.area-route-casing{fill:none;stroke:#fff;stroke-width:4;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.area-route{stroke:#0b5f57;stroke-width:2.2;stroke-dasharray:none}
+.route-arrow{fill:#0b5f57;stroke:#fff;stroke-width:0.9;pointer-events:none}
+
 .disposal-arrow{fill:#7741a6}
 .route-start{fill:#15803d;stroke:#fff;stroke-width:2.5}
 .route-end{fill:#b91c1c;stroke:#fff;stroke-width:2.5}
 .route-end-label{font-size:10px;font-weight:bold;fill:#1f2937;paint-order:stroke;stroke:#fff;stroke-width:3px;pointer-events:none}
+.start-point{fill:#15803d;stroke:#fff;stroke-width:2.5}

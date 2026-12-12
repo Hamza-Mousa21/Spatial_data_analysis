@@ -2,6 +2,12 @@
 // assigned to an area and not to single containers.
 import { loadLayer } from './plan-data.mjs';
 import { roadDistances, shortestRoad } from './local-routing.mjs';
+import { readFileSync } from 'node:fs';
+let _streets = null;
+function streets() {
+  if (!_streets) _streets = JSON.parse(readFileSync('data/streets.json', 'utf8')).streets;
+  return _streets;
+}
 
 const graph = loadLayer('drive-graph');
 const depotNode = String(loadLayer('depot').features[0].properties.node);
@@ -270,6 +276,7 @@ export function serviceAreas(options = {}) {
       id: index + 1,
       name: areaName(index + 1, lonlats),
       nodes: group.map((item) => item.node),
+      nearestNode: nearestGraphNode(centroids[index][0], centroids[index][1]).id,
       polygon: { type: 'Feature', properties: { area: index + 1 }, geometry: territory(cellsByArea[index]) },
       ...areaNumbers(group, options),
     };
@@ -369,6 +376,77 @@ function orderStops(stops) {
 }
 
 const routeCache = new Map();
+
+export function shortestPathBetweenNodes(from, to) {
+  const route = shortestRoad(String(from), String(to));
+  return {
+    km: route.km,
+    minutes: Math.ceil(route.km * model.minutesPerKm),
+    narrowStreets: route.narrowStreets ?? 0,
+    trafficLights: route.trafficLights ?? 0,
+    geometry: route.geometry,
+  };
+}
+
+export function nearestGraphNode(lon, lat) {
+  let best = null;
+  let bestDistance = Infinity;
+  for (const [id, at] of Object.entries(graph.nodes)) {
+    const value = Math.hypot((at[0] - lon) * 111320 * Math.cos(lat * Math.PI / 180), (at[1] - lat) * 111320);
+    if (value < bestDistance) { bestDistance = value; best = id; }
+  }
+  return { id: best, metres: Math.round(bestDistance) };
+}
+
+export function shortestPathBetweenPoints(startLon, startLat, endLon, endLat) {
+  const start = nearestGraphNode(startLon, startLat);
+  const end = nearestGraphNode(endLon, endLat);
+  const route = shortestRoad(start.id, end.id);
+  return {
+    startNode: start.id,
+    endNode: end.id,
+    startMetres: start.metres,
+    endMetres: end.metres,
+    km: route.km,
+    minutes: Math.ceil(route.km * model.minutesPerKm),
+    narrowStreets: route.narrowStreets ?? 0,
+    trafficLights: route.trafficLights ?? 0,
+    geometry: route.geometry,
+  };
+}
+
+export function shortestPathFromStreetToArea(streetName, areaValue) {
+  const area = findArea(areaValue);
+  const needle = String(streetName || '').trim().toLowerCase();
+  const matches = streets().filter(street => street.name.toLowerCase().includes(needle));
+  if (!matches.length) throw new Error('لم أجد شارعًا بهذا الاسم.');
+  const candidates = new Set();
+  for (const street of matches) for (const id of street.nodes) candidates.add(id);
+  const ring = area.polygon.geometry.coordinates[0][0];
+  const centre = [ring.reduce((sum, point) => sum + point[0], 0) / ring.length, ring.reduce((sum, point) => sum + point[1], 0) / ring.length];
+  const areaNode = nearestGraphNode(centre[0], centre[1]).id;
+  let bestNode = null;
+  let bestDistance = Infinity;
+  for (const id of candidates) {
+    const at = graph.nodes[id];
+    const value = Math.hypot((at[0] - centre[0]) * 111320 * Math.cos(centre[1] * Math.PI / 180), (at[1] - centre[1]) * 111320);
+    if (value < bestDistance) { bestDistance = value; bestNode = id; }
+  }
+  const route = shortestRoad(bestNode, areaNode);
+  return {
+    street: matches[0].name,
+    matchedStreets: matches.map(street => street.name),
+    area: area.id,
+    name: area.name,
+    startNode: bestNode,
+    endNode: areaNode,
+    km: route.km,
+    minutes: Math.ceil(route.km * model.minutesPerKm),
+    narrowStreets: route.narrowStreets ?? 0,
+    trafficLights: route.trafficLights ?? 0,
+    geometry: route.geometry,
+  };
+}
 
 // Collection route of one area: depot, the area stops, depot.
 export function areaRoute(value, options = {}) {

@@ -2,7 +2,7 @@ import { shortestRoad } from './local-routing.mjs';
 import { layerCatalogue } from './layer-info.mjs';
 import { loadLayer } from './plan-data.mjs';
 import { scheduleTrips, dailyStatus } from './operations.mjs';
-import { areaSummary, areaRoute, fleetRequirement } from './zones.mjs';
+import { areaSummary, areaRoute, fleetRequirement, nearestGraphNode, shortestPathBetweenPoints, shortestPathFromStreetToArea } from './zones.mjs';
 
 export { loadLayer };
 export const places = {
@@ -38,6 +38,9 @@ export const tools = [
   { name: 'get_daily_status', description: 'Get the recorded stop status of the current plan: counts of done, blocked and remaining stops, with the recorded rows.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'schedule_trips', description: 'Distribute the planned trips over a fleet for one shift. Duration model: 3 minutes per km, 1 minute per stop, 2 minutes per bin. Returns trips per vehicle and the trips that do not fit the shift.', inputSchema: { type: 'object', properties: { fleet: { type: 'integer', minimum: 1 }, shiftMinutes: { type: 'integer', minimum: 30 }, reserveMinutes: { type: 'integer', minimum: 0 } }, required: ['fleet', 'shiftMinutes'], additionalProperties: false } },
   { name: 'find_shortest_route', description: 'Find the shortest drivable route between two road-network nodes of the project, in the direction of travel. Returns distance in km and GeoJSON geometry.', inputSchema: { type: 'object', properties: { startNode: { type: 'string' }, endNode: { type: 'string' } }, required: ['startNode', 'endNode'], additionalProperties: false } },
+  { name: 'shortest_path_from_street_to_area', description: 'Find the shortest drivable route from a named street to a service area. The street name is matched against the project street list. Returns distance in km and GeoJSON geometry. The map draws the route.', inputSchema: { type: 'object', properties: { street: { type: 'string' }, area: { type: 'integer', minimum: 1 } }, required: ['street', 'area'], additionalProperties: false } },
+  { name: 'shortest_path_between_points', description: 'Find the shortest drivable route between two points given by longitude and latitude. The points are snapped to the nearest road-network node. Returns distance in km and GeoJSON geometry. The map draws the route.', inputSchema: { type: 'object', properties: { startLon: { type: 'number' }, startLat: { type: 'number' }, endLon: { type: 'number' }, endLat: { type: 'number' } }, required: ['startLon', 'startLat', 'endLon', 'endLat'], additionalProperties: false } },
+  { name: 'nearest_road_node', description: 'Find the road-network node nearest to a point given by longitude and latitude. Returns the node id and the distance in metres.', inputSchema: { type: 'object', properties: { lon: { type: 'number' }, lat: { type: 'number' } }, required: ['lon', 'lat'], additionalProperties: false } },
   { name: 'get_service_areas', description: 'Divide the containers of Nablus into service areas, so trucks are assigned to an area and not to single containers. The areas tile the whole city boundary, so the map has no gaps. Each area has an id, a name, a boundary polygon on the map, container count, kg per day, working minutes and trucks needed. Pass areas to set how many areas the city is divided into, and pass shiftMinutes or capacityKg for another scenario. The map draws all area boundaries. Use it when asked which areas there are or when asked to divide the city again.', inputSchema: { type: 'object', properties: { areas: { type: 'integer', minimum: 2, maximum: 60 }, shiftMinutes: { type: 'integer', minimum: 60 }, capacityKg: { type: 'integer', minimum: 500 } }, additionalProperties: false } },
   { name: 'get_trucks_required', description: 'Get the minimum number of trucks needed to collect all containers, with the 8 hour shift and the truck capacity. Pass shiftsPerDay when the question is about more than one shift per day. trucksPerShift is the fleet for one shift. trucksWhenEachTruckDoesAllShifts is the fleet when every truck works shiftsPerDay shifts, and it is smaller than trucksPerShift. The map draws all service areas. Use it for how many trucks.', inputSchema: { type: 'object', properties: { areas: { type: 'integer', minimum: 2, maximum: 60 }, shiftMinutes: { type: 'integer', minimum: 60 }, shiftsPerDay: { type: 'integer', minimum: 1, maximum: 4 }, capacityKg: { type: 'integer', minimum: 500 } }, additionalProperties: false } },
   { name: 'get_area_collection_route', description: 'Get the collection route for one truck in one service area. The stops are ordered with real road distances, starting and ending at the depot. Roads narrower than 4 metres and traffic lights cost more, so the route uses them only when no wider road exists. Returns the road geometry, km, driving minutes, collection minutes, total minutes, narrow links, traffic lights, container count, kg, trips per day and truck capacity. The map draws the area and the route. Use it when asked for the shortest path of an area.', inputSchema: { type: 'object', properties: { area: { type: 'integer', minimum: 1 }, shiftMinutes: { type: 'integer', minimum: 60 }, capacityKg: { type: 'integer', minimum: 500 } }, required: ['area'], additionalProperties: false } },
@@ -80,6 +83,36 @@ export function callTool(name, args = {}) {
       metres: Math.round(route.km * 1000),
       geojson: { type: 'Feature', properties: {}, geometry: route.geometry },
     };
+  }
+  if (name === 'shortest_path_from_street_to_area') {
+    if (!args.street || args.area === undefined) throw new Error('حدد اسم الشارع ورقم المنطقة.');
+    const result = shortestPathFromStreetToArea(String(args.street), Number(args.area));
+    return {
+      street: result.street,
+      area: result.area,
+      name: result.name,
+      startNode: result.startNode,
+      endNode: result.endNode,
+      km: Number(result.km.toFixed(3)),
+      minutes: result.minutes,
+      geojson: { type: 'Feature', properties: {}, geometry: result.geometry },
+    };
+  }
+  if (name === 'shortest_path_between_points') {
+    const result = shortestPathBetweenPoints(Number(args.startLon), Number(args.startLat), Number(args.endLon), Number(args.endLat));
+    return {
+      startNode: result.startNode,
+      endNode: result.endNode,
+      startMetres: result.startMetres,
+      endMetres: result.endMetres,
+      km: Number(result.km.toFixed(3)),
+      minutes: result.minutes,
+      geojson: { type: 'Feature', properties: {}, geometry: result.geometry },
+    };
+  }
+  if (name === 'nearest_road_node') {
+    const result = nearestGraphNode(Number(args.lon), Number(args.lat));
+    return { node: result.id, metres: result.metres };
   }
   if (name === 'get_service_areas') {
     return { layer: 'areas', ...areaSummary({ areas: args.areas, shiftMinutes: args.shiftMinutes, capacityKg: args.capacityKg }) };

@@ -1,11 +1,12 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { join, resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { places, disposalRoute, verifyTruckRoute } from './domain.mjs';
 import { withMcp } from './mcp-client.mjs';
 import { shortestRoad } from './local-routing.mjs';
-import { areaSummary, areaRoute, areaDisposal } from './zones.mjs';
+import { areaSummary, areaRoute, areaDisposal, nearestGraphNode, shortestPathBetweenPoints, shortestPathFromStreetToArea, shortestPathBetweenNodes } from './zones.mjs';
 import {getProgress,updateProgress} from './progress.mjs';
 const root = fileURLToPath(new URL('./dist/', import.meta.url));
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json' };
@@ -28,7 +29,7 @@ const SYSTEM_PROMPT = `
 9. وضّح أن الأرقام تقديرية وأن حدود المناطق مقترحة.
 10. عند التحقق من مسار شاحنة قديم استخدم verify_truck_route، وعند السؤال عن الحاويات والسكان استخدم get_container_summary.
 11. لا تخترع حالة الوقفات، ولا تدّع أنك عرضت نتيجة على الخريطة إذا لم ترجع الأداة بيانات مكانية صالحة.
-12. تستطيع عرض أي شيء على الخريطة بالأدوات: المناطق (get_service_areas)، مسار منطقة (get_area_collection_route)، مسار شاحنة (get_truck_route)، أقصر طريق بين عقدتين (find_shortest_route)، مواقع الحاويات (get_bin_sites)، مقارنة التغطية (compare_coverage)، وجهات التفريغ (get_disposal_destinations). الخريطة ترسم نتيجة الأداة تلقائيًا، فاذكر ما عرضته بجملة واحدة.
+12. تستطيع عرض أي شيء على الخريطة بالأدوات: المناطق (get_service_areas)، مسار منطقة (get_area_collection_route)، مسار شاحنة (get_truck_route)، أقصر طريق بين عقدتين (find_shortest_route)، أقصر طريق من شارع إلى منطقة (shortest_path_from_street_to_area)، أقصر طريق بين نقطتين (shortest_path_between_points)، أقرب عقدة إلى نقطة (nearest_road_node)، مواقع الحاويات (get_bin_sites)، مقارنة التغطية (compare_coverage)، وجهات التفريغ (get_disposal_destinations). الخريطة ترسم نتيجة الأداة تلقائيًا، فاذكر ما عرضته بجملة واحدة.
 13. أنت تخطط وتنفذ، لا ترفض مهمة. إذا طلب المستخدم عدد مناطق أو ساعات وردية أو ورديات في اليوم أو سعة شاحنة أو حاوية مختلفة، أعد استدعاء الأداة بهذه القيم ونفّذ الطلب ثم اعرض النتيجة الجديدة على الخريطة. مثال: «قسّم المدينة على 30 منطقة» أو «ماذا لو كانت الوردية 6 ساعات».
 `;
 
@@ -46,6 +47,8 @@ function mapFor(name, result) {
     return { layer: 'line', geometry: result.geojson.geometry, km: result.km };
   }
   if (name === 'get_bin_sites') return { layer: 'sites' };
+  if (name === 'shortest_path_between_points' && result.geometry) return { layer: 'line', geometry: result.geometry, km: result.km, minutes: result.minutes };
+  if (name === 'shortest_path_from_street_to_area' && result.geometry) return { layer: 'line', geometry: result.geometry, km: result.km, minutes: result.minutes };
   if (result.truck) return { truck: result.truck, wave: result.wave, trip: result.trip };
   if (result.layer) return { layer: result.layer, first: result.first, second: result.second, nodes: result.sites?.map(f => f.properties.node) };
   return null;
@@ -63,7 +66,8 @@ const MODEL_TOOLS = new Set([
   'get_service_areas', 'get_trucks_required', 'get_area_collection_route',
   'get_container_summary', 'get_daily_status', 'get_disposal_destinations',
   'get_layer_catalogue', 'verify_truck_route', 'get_truck_route', 'get_bin_sites',
-  'find_shortest_route', 'compare_coverage',
+  'find_shortest_route', 'compare_coverage', 'shortest_path_from_street_to_area',
+  'shortest_path_between_points', 'nearest_road_node',
 ]);
 // Small models sometimes print the tool call as text. Read it and run it.
 function parseToolText(content) {
@@ -184,6 +188,22 @@ export async function handleRequest(req,res) {
     if (req.method === 'GET' && url.pathname === '/api/area-disposal') {
       const to = url.searchParams.get('to') === 'landfill' ? 'landfill' : 'transfer';
       return json(areaDisposal(url.searchParams.get('area'), places[to]));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/nearest-node') {
+      return json(nearestGraphNode(Number(url.searchParams.get('lon')), Number(url.searchParams.get('lat'))));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/shortest-path') {
+      return json(shortestPathBetweenPoints(Number(url.searchParams.get('startLon')), Number(url.searchParams.get('startLat')), Number(url.searchParams.get('endLon')), Number(url.searchParams.get('endLat'))));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/route-between') {
+      return json(shortestPathBetweenNodes(url.searchParams.get('startNode'), url.searchParams.get('endNode')));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/street-to-area') {
+      return json(shortestPathFromStreetToArea(url.searchParams.get('street'), url.searchParams.get('area')));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/streets') {
+      const data = JSON.parse(readFileSync('data/streets.json', 'utf8'));
+      return json({ streets: data.streets.map(s => s.name) });
     }
     if ((req.method === 'POST' && url.pathname === '/api/assistant') || (req.method === 'PATCH' && url.pathname === '/api/progress')) {
       let body = '';

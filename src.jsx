@@ -20,6 +20,7 @@ const world=256*2**14;
 const mercator=lat=>world*(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2;
 const origin=[world*(35.2+180)/360,mercator(32.39)];
 const xy=([lon,lat])=>[world*(lon+180)/360-origin[0],mercator(lat)-origin[1]];
+const fromXY=([x,y])=>[ (x+origin[0])*360/world - 180, Math.atan(Math.sinh(Math.PI*(1 - 2*(y+origin[1])/world)))*180/Math.PI ];
 function StreetMap({view}){
   const [x,y,w,h]=view;
   const z=Math.max(3,Math.min(19,Math.round(14+Math.log2(1000/w))));
@@ -115,6 +116,11 @@ function App(){
   const [areaInfo,setAreaInfo] = useState(null);
   const [disposalTo,setDisposalTo] = useState('transfer');
   const [disposalInfo,setDisposalInfo] = useState(null);
+  const [startMode,setStartMode] = useState(false);
+  const [startNode,setStartNode] = useState(null);
+  const [startCoord,setStartCoord] = useState(null);
+  const [pathTarget,setPathTarget] = useState(null);
+  const [pathInfo,setPathInfo] = useState(null);
   const areaShown = id => !hiddenAreas.includes(id);
   const toggleArea = id => setHiddenAreas(previous => previous.includes(id) ? previous.filter(item=>item!==id) : [...previous,id]);
   const visible = id=>!hidden[id];
@@ -206,6 +212,17 @@ function App(){
       if(points.length)setView(extent(points,140));
     }catch(e){setProblem(e.message);}finally{setAreaBusy(false);}
   }
+  async function computePath(){
+    if(!startNode||!pathTarget)return;
+    setAreaBusy(true);setProblem('');
+    try{
+      const area=areas.find(a=>a.id===pathTarget);
+      const data=await api('route-between?'+new URLSearchParams({startNode,endNode:area?.nearestNode}));
+      setPathInfo(data);setDisposal([{geometry:data.geometry}]);setAlternative(0);show('calculated');
+      const points=lines(data.geometry).flat();
+      if(points.length)setView(extent(points,120));
+    }catch(e){setProblem(e.message);}finally{setAreaBusy(false);}
+  }
   async function ask(e){
     e.preventDefault();setBusy(true);setAnswer('');
     try{
@@ -289,7 +306,18 @@ function App(){
   // The map pans with pointer capture, so a plain click can land on the svg.
   // Find the area under the pointer before the click is lost.
   function mapClick(e){
-    if(moved.current || e.target.closest('circle, [data-identify]')) return;
+    if(moved.current) return;
+    if(startMode){
+      const svg=e.currentTarget;
+      const rect=svg.getBoundingClientRect();
+      const [vx,vy,vw,vh]=view;
+      const x=vx+(e.clientX-rect.left)/rect.width*vw;
+      const y=vy+(e.clientY-rect.top)/rect.height*vh;
+      const [lon,lat]=fromXY([x,y]);
+      api('nearest-node?'+new URLSearchParams({lon,lat})).then(d=>{setStartNode(d.id);setStartCoord([lon,lat]);}).catch(err=>setProblem(err.message));
+      return;
+    }
+    if(e.target.closest('circle, [data-identify]')) return;
     const under=document.elementsFromPoint(e.clientX,e.clientY).find(el=>el.matches?.('polygon[data-area]'));
     if(under)pickArea(Number(under.getAttribute('data-area')));
   }
@@ -330,6 +358,7 @@ function App(){
             {visible('area-route') && areaPath && lines(areaPath).map((p,i)=><polyline key={'ar'+i} points={line(p)} className="area-route"/>)}
             {visible('area-route') && areaPath && <Arrows geometry={areaPath}/>}
             {visible('area-route') && areaPath && <RouteEnds geometry={areaPath}/>}
+            {startCoord && <circle cx={xy(startCoord)[0]} cy={xy(startCoord)[1]} r={8} className="start-point"><title>نقطة البداية</title></circle>}
             {visible('calculated') && disposal[alternative] && <Arrows geometry={disposal[alternative].geometry} className="route-arrow disposal-arrow"/>}
             {visible('sites') && (layer==='coverage'?coveragePoints:layer==='containers'?containers.features:sites.features).map((f,i)=>{
               const p=f.properties;
@@ -398,6 +427,17 @@ function App(){
               <div className="fields"><label>وجهة التفريغ<select value={disposalTo} onChange={e=>setDisposalTo(e.target.value)}><option value="transfer">محطة الصيرفي</option><option value="landfill">مكب زهرة الفنجان</option></select></label></div>
               <button className="wide" disabled={areaBusy} onClick={showDisposal}>طريق التفريغ من المنطقة</button>
               {disposalInfo&&<p>{number(disposalInfo.km)} كم · {number(disposalInfo.minutes)} دقيقة إلى {disposalInfo.destination}. آخر {number(disposalInfo.straightKm)} كم خط مستقيم خارج شبكة الطرق.</p>}
+              <div className="next">
+                <button className="wide" onClick={()=>setStartMode(m=>!m)}>{startMode?'إلغاء تحديد البداية':'حدد نقطة البداية على الخريطة'}</button>
+                {startMode&&<small>اضغط على الخريطة لتحديد نقطة البداية.</small>}
+                {startNode&&<p>عقدة البداية: {startNode}</p>}
+                {startNode&&areas.length>0&&<>
+                  <label>المنطقة المستهدفة<select value={pathTarget??''} onChange={e=>setPathTarget(Number(e.target.value)||null)}><option value="">—</option>{areas.map(a=><option key={a.id} value={a.id}>{a.id}. {a.name}</option>)}</select></label>
+                  <button className="wide" disabled={areaBusy||!pathTarget} onClick={computePath}>أقصر طريق من البداية إلى المنطقة</button>
+                </>}
+                {pathInfo&&<p>{number(pathInfo.km)} كم · {number(pathInfo.minutes)} دقيقة.</p>}
+                {startNode&&<button className="wide" onClick={()=>{setStartNode(null);setStartCoord(null);setPathInfo(null);}}>مسح نقطة البداية</button>}
+              </div>
             </div>:<p>اختار منطقة من القائمة أو اضغط على الخريطة لعرض مسار شاحنتها.</p>}
           </div>}
           {layer!=='coverage' && (selected?.properties ? <div className="next"><h3>الموقع المحدد</h3><p>{number(selected.properties.bins??selected.properties.bins_here)} حاويات · {number(selected.properties.pop)} ساكنًا تقديريًا</p></div>:<p>اختار نقطة من الخريطة لعرض عدد الحاويات والسكان المقدّر خدمتهم.</p>)}</section>}
