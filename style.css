@@ -38,3 +38,6 @@ nav button.current{background:#d8efe6;color:#113b39}
 .area{cursor:pointer}
 .area.picked{stroke-width:3.4;stroke-dasharray:none;fill-opacity:.3}
 .area-label{pointer-events:auto}
+.area-list summary{font-size:.72rem;font-weight:bold;cursor:pointer}
+.area-actions{display:flex;gap:.3rem;margin:.3rem 0}
+.area-actions button{font-size:.64rem;padding:.15rem .4rem}

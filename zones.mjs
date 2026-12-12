@@ -1,7 +1,7 @@
 // Service areas: divide the containers of Nablus into areas, so trucks are
 // assigned to an area and not to single containers.
 import { loadLayer } from './plan-data.mjs';
-import { shortestRoad } from './local-routing.mjs';
+import { roadDistances, shortestRoad } from './local-routing.mjs';
 
 const graph = loadLayer('drive-graph');
 const depotNode = String(loadLayer('depot').features[0].properties.node);
@@ -323,32 +323,68 @@ function roadSegment(from, to) {
   return segmentCache.get(key);
 }
 
-// Ordered collection route of one area: depot, the area stops, depot.
+// Stop order of one area, from real road distances. The depot and every stop
+// give one weighted distance table. Nearest neighbour makes a first tour, then
+// single stops move to a shorter place while the tour keeps shrinking.
+function orderStops(stops) {
+  const sources = [depotNode, ...stops];
+  const matrix = sources.map((node) => {
+    try { return roadDistances(node); } catch { return new Map(); }
+  });
+  const cost = (list) => list.slice(1).reduce((sum, node, index) => sum + (matrix[list[index]].get(sources[node]) ?? Infinity), 0);
+  const left = stops.map((_, index) => index + 1);
+  const order = [];
+  let current = 0;
+  while (left.length) {
+    let bestAt = 0;
+    let best = Infinity;
+    left.forEach((candidate, position) => {
+      const value = matrix[current].get(sources[candidate]) ?? Infinity;
+      if (value < best) { best = value; bestAt = position; }
+    });
+    current = left.splice(bestAt, 1)[0];
+    order.push(current);
+  }
+  const tour = [0, ...order, 0];
+  let bestCost = cost(tour);
+  for (let pass = 0; pass < 2; pass += 1) {
+    let improved = false;
+    for (let from = 1; from < tour.length - 1; from += 1) {
+      for (let to = 1; to < tour.length - 1; to += 1) {
+        if (from === to) continue;
+        const candidate = [...tour];
+        const [item] = candidate.splice(from, 1);
+        candidate.splice(to, 0, item);
+        const value = cost(candidate);
+        if (value < bestCost - 1) {
+          tour.splice(0, tour.length, ...candidate);
+          bestCost = value;
+          improved = true;
+        }
+      }
+    }
+    if (!improved) break;
+  }
+  return tour.slice(1, -1).map((index) => sources[index]);
+}
+
+// Collection route of one area: depot, the area stops, depot.
 export function areaRoute(value, options = {}) {
   const area = findArea(value);
   const { capacityKg, shiftMinutes, unloadMinutes } = limits(options);
-  const remaining = [...area.nodes];
-  const path = [];
-  let current = depotNode;
-  while (remaining.length) {
-    let best = 0;
-    let bestScore = Infinity;
-    remaining.forEach((node, index) => {
-      const score = distance(point(current), point(node));
-      if (score < bestScore) { bestScore = score; best = index; }
-    });
-    current = remaining.splice(best, 1)[0];
-    path.push(current);
-  }
-  const chain = [depotNode, ...path, depotNode];
+  const chain = [depotNode, ...orderStops(area.nodes), depotNode];
   const pieces = [];
   let km = 0;
   let gaps = 0;
+  let narrowStreets = 0;
+  let trafficLights = 0;
   for (let index = 1; index < chain.length; index++) {
     const segment = roadSegment(chain[index - 1], chain[index]);
     km += segment.km;
     pieces.push(segment.geometry.coordinates);
     if (segment.gap) gaps += 1;
+    narrowStreets += segment.narrowStreets ?? 0;
+    trafficLights += segment.trafficLights ?? 0;
   }
   const trips = Math.max(1, Math.ceil(area.kg / capacityKg));
   const driveMinutes = km * model.minutesPerKm;
@@ -372,6 +408,8 @@ export function areaRoute(value, options = {}) {
     geometry: { type: 'MultiLineString', coordinates: pieces },
     polygon: area.polygon,
     gaps,
+    narrowStreets,
+    trafficLights,
   };
 }
 

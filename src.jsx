@@ -295,7 +295,10 @@ function App(){
           </svg>
           <details className="layer-panel" open><summary>طبقات الخريطة</summary>
             {mapLayers.map(([id,label,color])=><label key={id}><input type="checkbox" checked={visible(id)} onChange={()=>setHidden(previous=>({...previous,[id]:!previous[id]}))}/><i style={{background:color}}/>{label}</label>)}
-            {areas.length>0&&<div className="area-list"><small>مناطق الخدمة</small>{areas.map(a=><label key={'area-toggle-'+a.id}><input type="checkbox" checked={areaShown(a.id)} onChange={()=>toggleArea(a.id)}/><i style={{background:areaColor(a.id)}}/>{a.id}. {a.name}</label>)}</div>}
+            {areas.length>0&&<details className="area-list"><summary>مناطق الخدمة ({number(areas.length)})</summary>
+              <div className="area-actions"><button onClick={()=>setHiddenAreas(areas.map(a=>a.id))}>إخفاء الكل</button><button onClick={()=>setHiddenAreas([])}>إظهار الكل</button></div>
+              {areas.map(a=><label key={'area-toggle-'+a.id}><input type="checkbox" checked={areaShown(a.id)} onChange={()=>toggleArea(a.id)}/><i style={{background:areaColor(a.id)}}/>{a.id}. {a.name}</label>)}
+            </details>}
           </details>
           <div className="zoom"><button onClick={()=>zoom(.8)} aria-label="تكبير">+</button><button onClick={()=>zoom(1.25)} aria-label="تصغير">−</button><button onClick={()=>setView(tab==='transfer'?extent(Object.values(places).map(p=>p.point)):initialView)} aria-label="إعادة ضبط الخريطة">⌂</button></div>
           {info&&<div className="feature-info"><button onClick={()=>setInfo(null)} aria-label="إغلاق التفاصيل">×</button><b>{info[0]}</b><small>{info[1]}</small></div>}
@@ -334,6 +337,7 @@ function App(){
               <p>{number(areaInfo.km)} كم · قيادة {number(areaInfo.driveMinutes)} دقيقة · جمع {number(areaInfo.collectionMinutes)} دقيقة · المجموع {number(areaInfo.minutes)} دقيقة.</p>
               <p>سعة الشاحنة {number(areaInfo.capacityKg)} كغم (نحو {number(areaInfo.capacityBins)} حاوية) · الوردية {number(areaInfo.shiftMinutes)} دقيقة · {number(areaInfo.trucksAlone)} شاحنة.</p>
               <p>{number(areaInfo.kg)} كغم يوميًا. الخط المتقطع على الخريطة هو مسار الشاحنة.</p>
+              <p>وصلات ضيقة {number(areaInfo.narrowStreets)} · إشارات مرور {number(areaInfo.trafficLights)}. يتجنّبها المسار إذا وجد طريقًا بديلًا.</p>
             </div>:<p>اختار منطقة من القائمة أو اضغط على الخريطة لعرض مسار شاحنتها.</p>}
           </div>}
           {layer!=='coverage' && (selected?.properties ? <div className="next"><h3>الموقع المحدد</h3><p>{number(selected.properties.bins??selected.properties.bins_here)} حاويات · {number(selected.properties.pop)} ساكنًا تقديريًا</p></div>:<p>اختار نقطة من الخريطة لعرض عدد الحاويات والسكان المقدّر خدمتهم.</p>)}</section>}
