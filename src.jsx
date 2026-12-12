@@ -148,12 +148,15 @@ function App(){
   }
   async function pickArea(id){
     setAreaPick(id);setAreaInfo(null);setAreaPath(null);setProblem('');
-    if(!id)return;
+    if(!id){setHiddenAreas([]);return;}
+    // Show only the chosen area, and zoom to it with its truck route.
+    setHiddenAreas(areas.filter(a=>a.id!==id).map(a=>a.id));
     try{
       const data=await api('area-route?'+new URLSearchParams({area:id,count:areas.length}));
       setAreaInfo(data);setAreaPath(data.geometry);show('areas','area-route');
       const found=areas.find(a=>a.id===id);
-      if(found)setView(extent(lines(found.polygon.geometry).flat()));
+      const points=[...(found?lines(found.polygon.geometry).flat():[]),...lines(data.geometry).flat()];
+      if(points.length)setView(extent(points));
       setInfo([found?.name||('منطقة '+id),number(data.containers)+' حاوية · '+number(data.minutes)+' دقيقة']);
     }catch(e){setProblem(e.message);}
   }
