@@ -42,11 +42,11 @@ const mapLayers = [
   ['calculated','المسار المحسوب','#7946a4'],['destinations','وجهات التفريغ','#865825'],
   ['areas','مناطق الخدمة','#b4472b'],['area-route','مسار المنطقة','#0f766e'],
 ];
-function extent(points){
+function extent(points,pad=45){
   const coords=points.map(xy);
   if(!coords.length)return initialView;
   const xs=coords.map(p=>p[0]),ys=coords.map(p=>p[1]);
-  return [Math.min(...xs)-45,Math.min(...ys)-45,Math.max(...xs)-Math.min(...xs)+90,Math.max(...ys)-Math.min(...ys)+90];
+  return [Math.min(...xs)-pad,Math.min(...ys)-pad,Math.max(...xs)-Math.min(...xs)+2*pad,Math.max(...ys)-Math.min(...ys)+2*pad];
 }
 const statusText = {done:'تم الجمع',blocked:'تعذّر الوصول'};
 const areaColors = ['#b4472b','#0f766e','#7c3aed','#b45309','#1d4ed8','#15803d'];
@@ -148,15 +148,16 @@ function App(){
   }
   async function pickArea(id){
     setAreaPick(id);setAreaInfo(null);setAreaPath(null);setProblem('');
-    if(!id){setHiddenAreas([]);return;}
+    if(!id){setHiddenAreas([]);setHidden(previous=>({...previous,sites:false}));return;}
     // Show only the chosen area, and zoom to it with its truck route.
     setHiddenAreas(areas.filter(a=>a.id!==id).map(a=>a.id));
     try{
       const data=await api('area-route?'+new URLSearchParams({area:id,count:areas.length}));
-      setAreaInfo(data);setAreaPath(data.geometry);show('areas','area-route');
+      setAreaInfo(data);setAreaPath(data.geometry);show('areas','area-route','roads');
+      setHidden(previous=>({...previous,sites:true}));
       const found=areas.find(a=>a.id===id);
       const points=[...(found?lines(found.polygon.geometry).flat():[]),...lines(data.geometry).flat()];
-      if(points.length)setView(extent(points));
+      if(points.length)setView(extent(points,140));
       setInfo([found?.name||('منطقة '+id),number(data.containers)+' حاوية · '+number(data.minutes)+' دقيقة']);
     }catch(e){setProblem(e.message);}
   }
@@ -181,6 +182,10 @@ function App(){
         if(!areas.length&&result.map.areas?.length)setAreas(result.map.areas);
         const id=result.map.areas?.[0]?.id;
         if(id)await pickArea(id);
+      } else if(result.map?.layer==='line'&&result.map.geometry){
+        setTab('planning');resetMap();setDisposal([{geometry:result.map.geometry}]);show('calculated');
+        const points=lines(result.map.geometry).flat();
+        if(points.length)setView(extent(points,120));
       } else if(result.map?.layer==='destinations'){
         setTab('transfer');resetMap('transfer');show('destinations');
         setView(extent(Object.values(places).map(p=>p.point)));
@@ -281,6 +286,7 @@ function App(){
               const [cx,cy]=xy([ring.reduce((s,p)=>s+p[0],0)/ring.length,ring.reduce((s,p)=>s+p[1],0)/ring.length]);
               return <text key={'label'+a.id} x={cx} y={cy} textAnchor="middle" className="area-label" onClick={()=>pickArea(a.id)} style={{cursor:'pointer'}}>{a.id}</text>;
             })}
+            {visible('area-route') && areaPath && lines(areaPath).map((p,i)=><polyline key={'arc'+i} points={line(p)} className="area-route-casing"/>)}
             {visible('area-route') && areaPath && lines(areaPath).map((p,i)=><polyline key={'ar'+i} points={line(p)} className="area-route"/>)}
             {visible('sites') && (layer==='coverage'?coveragePoints:layer==='containers'?containers.features:sites.features).map((f,i)=>{
               const p=f.properties;

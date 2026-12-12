@@ -28,7 +28,8 @@ const SYSTEM_PROMPT = `
 9. وضّح أن الأرقام تقديرية وأن حدود المناطق مقترحة.
 10. عند التحقق من مسار شاحنة قديم استخدم verify_truck_route، وعند السؤال عن الحاويات والسكان استخدم get_container_summary.
 11. لا تخترع حالة الوقفات، ولا تدّع أنك عرضت نتيجة على الخريطة إذا لم ترجع الأداة بيانات مكانية صالحة.
-12. أنت تخطط وتنفذ، لا ترفض مهمة. إذا طلب المستخدم عدد مناطق أو ساعات وردية أو ورديات في اليوم أو سعة شاحنة أو حاوية مختلفة، أعد استدعاء الأداة بهذه القيم ونفّذ الطلب ثم اعرض النتيجة الجديدة على الخريطة. مثال: «قسّم المدينة على 30 منطقة» أو «ماذا لو كانت الوردية 6 ساعات».
+12. تستطيع عرض أي شيء على الخريطة بالأدوات: المناطق (get_service_areas)، مسار منطقة (get_area_collection_route)، مسار شاحنة (get_truck_route)، أقصر طريق بين عقدتين (find_shortest_route)، مواقع الحاويات (get_bin_sites)، مقارنة التغطية (compare_coverage)، وجهات التفريغ (get_disposal_destinations). الخريطة ترسم نتيجة الأداة تلقائيًا، فاذكر ما عرضته بجملة واحدة.
+13. أنت تخطط وتنفذ، لا ترفض مهمة. إذا طلب المستخدم عدد مناطق أو ساعات وردية أو ورديات في اليوم أو سعة شاحنة أو حاوية مختلفة، أعد استدعاء الأداة بهذه القيم ونفّذ الطلب ثم اعرض النتيجة الجديدة على الخريطة. مثال: «قسّم المدينة على 30 منطقة» أو «ماذا لو كانت الوردية 6 ساعات».
 `;
 
 // Map commands for the front end, taken from the tool that produced them.
@@ -41,6 +42,10 @@ function mapFor(name, result) {
     return { layer: 'area-route', route: result.geometry, areas: [{ id: result.area, name: result.name, polygon: result.polygon }] };
   }
   if (name === 'get_disposal_destinations') return { layer: 'destinations' };
+  if (name === 'find_shortest_route' && result.geojson?.geometry) {
+    return { layer: 'line', geometry: result.geojson.geometry, km: result.km };
+  }
+  if (name === 'get_bin_sites') return { layer: 'sites' };
   if (result.truck) return { truck: result.truck, wave: result.wave, trip: result.trip };
   if (result.layer) return { layer: result.layer, first: result.first, second: result.second, nodes: result.sites?.map(f => f.properties.node) };
   return null;
@@ -57,7 +62,8 @@ const finalAnswer = (content) => {
 const MODEL_TOOLS = new Set([
   'get_service_areas', 'get_trucks_required', 'get_area_collection_route',
   'get_container_summary', 'get_daily_status', 'get_disposal_destinations',
-  'get_layer_catalogue', 'verify_truck_route',
+  'get_layer_catalogue', 'verify_truck_route', 'get_truck_route', 'get_bin_sites',
+  'find_shortest_route', 'compare_coverage',
 ]);
 // Small models sometimes print the tool call as text. Read it and run it.
 function parseToolText(content) {
