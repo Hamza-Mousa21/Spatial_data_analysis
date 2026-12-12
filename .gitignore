@@ -3,3 +3,4 @@ runtime/
 .freebuff/
 .cloud-attachments/
 *.log
+*.png

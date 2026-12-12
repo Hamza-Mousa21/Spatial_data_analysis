@@ -28,3 +28,6 @@ nav button.current{background:#d8efe6;color:#113b39}
 @media(max-width:750px){.map{min-height:420px}.layer-panel{padding:.35rem .45rem}.layer-panel label{font-size:.65rem}.map-foot{font-size:.64rem}}
 .verified-route{fill:none;stroke:#19ad97;stroke-width:3;stroke-linejoin:round;stroke-linecap:round}.verified-key{font-size:.83rem;color:#126667}
 .map-workspace .boundary{fill:transparent;pointer-events:none}.place-label{font:bold 15px Arial;fill:#542400;stroke:white;stroke-width:4px;paint-order:stroke;pointer-events:none}.map-foot a{color:inherit}
+.area{fill:#b4472b14;stroke:#b4472b;stroke-width:1.6;stroke-dasharray:7 4;vector-effect:non-scaling-stroke}
+.area-label{font-size:9px;font-weight:bold;fill:#7c2d14;paint-order:stroke;stroke:#fff;stroke-width:2.5px;pointer-events:none}
+.area-route{fill:none;stroke:#0f766e;stroke-width:3.4;stroke-linejoin:round;stroke-linecap:round;stroke-dasharray:9 5;vector-effect:non-scaling-stroke}

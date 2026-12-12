@@ -5,30 +5,46 @@ import { fileURLToPath } from 'node:url';
 import { places, disposalRoute, verifyTruckRoute } from './domain.mjs';
 import { withMcp } from './mcp-client.mjs';
 import { shortestRoad } from './local-routing.mjs';
+import { areaSummary } from './zones.mjs';
 import {getProgress,updateProgress} from './progress.mjs';
 const root = fileURLToPath(new URL('./dist/', import.meta.url));
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json' };
-// Rules adapted from the project assistant prompt in ai_assistant/app.py.
+// Rules adapted from the project assistant prompt in ai_assistant/app.py,
+// then focused on service areas and on driving the map.
 const SYSTEM_PROMPT = `
-أنت مساعد تشغيل لمشروع نفايات نابلس. أجب بالعربية وبأسلوب واضح ومختصر.
+أنت مساعد تشغيل لمشروع نفايات نابلس، وتتحكم بخريطة التطبيق عبر أدوات MCP.
+
+هدفك ثلاث مهام: تقسيم المدينة إلى مناطق خدمة، وحساب عدد الشاحنات المطلوبة، وعرض المسار على الخريطة.
 
 قواعد مهمة:
-1. استخدم الأدوات للحصول على بيانات المشروع الحقيقية. لا تخترع أرقامًا أو نتائج.
-2. اذكر المسافة والوحدات عند توفرها (كم، م، دقيقة).
-3. عند السؤال عن التحقق من مسار شاحنة، استخدم verify_truck_route قبل تأكيد أي شيء.
-4. عند السؤال عن جولات شاحنة معينة، استخدم get_truck_route.
-5. عند السؤال عن مواقع الحاويات أو تغطيتها، استخدم get_bin_sites أو compare_coverage.
-6. عند السؤال عن وجهات التفريغ، استخدم get_disposal_destinations.
-7. عند السؤال عن بيانات المشروع أو طبقاته أو حقوله، استخدم get_layer_catalogue.
-8. عند السؤال عن إجمالي الحاويات أو السكان أو النفايات اليومية، استخدم get_container_summary. وعن ملخص الخطة، استخدم get_route_summary.
-9. عند السؤال عن حالة وقفات اليوم، استخدم get_daily_status. وعن جدولة الشاحنات أو الوردية، استخدم schedule_trips.
-10. عند السؤال عن مسافة أو طريق بين عقدتين على الشبكة، استخدم find_shortest_route.
-11. وضّح أن المواقع والمسارات مقترحة، وأن التحقق يخص الاتصال بين الوقفات على شبكة المشروع، ولا يتحقق من قيود الشاحنات الميدانية أو طريق التفريغ.
-12. لا تخترع حالة الوقفات، ولا تدّع أنك عرضت نتيجة على الخريطة إذا لم ترجع الأداة بيانات مكانية صالحة.
-13. إذا كان المطلوب غير محدد، اطلب رقم الشاحنة أو رقم الجولة.
-
-نموذج مدة الرحلة المنشور في المشروع (ai_assistant/build_shift_estimates.py): سرعة 20 كم/س، دقيقة لكل وقفة، دقيقتان لكل حاوية، زائد دقائق التفريغ. اذكر أنه تقدير ولا تحسبه إلا إذا طُلب.
+1. استخدم الأدوات دائمًا. لا تخترع أرقامًا أو نتائج.
+2. الشاحنة تُوزّع على منطقة خدمة، لا على حاوية واحدة. لا تذكر عدد الشاحنات الكبير في خطة الجولات القديمة ولا تسرد الجولات المفردة إلا إذا طُلب ذلك صراحة.
+3. عند السؤال عن عدد الشاحنات أو التغطية: استخدم get_trucks_required. اذكر عدد المناطق ورقم trucksPerShift للوردية الواحدة فقط. إذا سأل عن ورديتين فأعد الاستدعاء مع shiftsPerDay=2 واذكر trucksWhenEachTruckWorksMoreThanOneShift، وهو أصغر من trucksPerShift. لا تضرب trucksPerShift في عدد الورديات.
+4. عند السؤال عن المناطق أو حدودها: استخدم get_service_areas.
+5. عند السؤال عن أقصر مسار أو مسار الجمع في منطقة: استخدم get_area_collection_route برقم المنطقة.
+6. الوردية 8 ساعات أي 480 دقيقة، ويمكن أكثر من وردية في اليوم.
+7. النموذج: سرعة 20 كم/س أي 3 دقائق لكل كم، دقيقة لكل وقفة، دقيقتان لكل حاوية، 10 دقائق تفريغ لكل رحلة، وسعة الشاحنة 6000 كغم.
+8. اكتب الجواب بالعربية فقط، من جملتين إلى أربع، بدون عناوين وبدون تعداد طويل وبدون شرح للبيانات. ممنوع استخدام الإنجليزية. الخريطة تعرض المناطق أو المسار تلقائيًا، فاذكر الرقم المهم فقط.
+9. وضّح أن الأرقام تقديرية وأن حدود المناطق مقترحة.
+10. عند التحقق من مسار شاحنة قديم استخدم verify_truck_route، وعند السؤال عن الحاويات والسكان استخدم get_container_summary.
+11. لا تخترع حالة الوقفات، ولا تدّع أنك عرضت نتيجة على الخريطة إذا لم ترجع الأداة بيانات مكانية صالحة.
+12. إذا كان السؤال غير واضح، اطلب رقم المنطقة.
 `;
+
+// Map commands for the front end, taken from the tool that produced them.
+function mapFor(name, result) {
+  if (!result || typeof result !== 'object') return null;
+  if (name === 'get_service_areas' || name === 'get_trucks_required') {
+    return { layer: 'areas', areas: result.areas };
+  }
+  if (name === 'get_area_collection_route') {
+    return { layer: 'area-route', route: result.geometry, areas: [{ id: result.area, name: result.name, polygon: result.polygon }] };
+  }
+  if (name === 'get_disposal_destinations') return { layer: 'destinations' };
+  if (result.truck) return { truck: result.truck, wave: result.wave, trip: result.trip };
+  if (result.layer) return { layer: result.layer, first: result.first, second: result.second, nodes: result.sites?.map(f => f.properties.node) };
+  return null;
+}
 
 // Qwen3 can put its reasoning before the answer, even with think:false. Keep only the answer.
 const finalAnswer = (content) => {
@@ -37,11 +53,68 @@ const finalAnswer = (content) => {
   return (marker === -1 ? text : text.slice(marker + '</think>'.length)).trim();
 };
 
+// Tools the local model sees. The rest stay available on the MCP server.
+const MODEL_TOOLS = new Set([
+  'get_service_areas', 'get_trucks_required', 'get_area_collection_route',
+  'get_container_summary', 'get_daily_status', 'get_disposal_destinations',
+  'get_layer_catalogue', 'verify_truck_route',
+]);
+const WRITE_TOOLS = new Set([...MODEL_TOOLS]);
+
+// Small models sometimes print the tool call as text. Read it and run it.
+function parseToolText(content) {
+  const text = String(content ?? '');
+  const start = text.indexOf('{');
+  if (start === -1) return [];
+  let end = text.lastIndexOf('}');
+  while (end > start) {
+    try {
+      const value = JSON.parse(text.slice(start, end + 1));
+      const name = value.function?.name ?? value.name;
+      const args = value.function?.arguments ?? value.arguments ?? {};
+      if (WRITE_TOOLS.has(name)) return [{ function: { name, arguments: typeof args === 'string' ? JSON.parse(args) : args } }];
+    } catch { /* try the next closing brace */ }
+    end = text.lastIndexOf('}', end - 1);
+  }
+  return [];
+}
+
+// The model gets a short version of each tool result. Map shapes stay on the server.
+function modelResult(name, result) {
+  if (!result || typeof result !== 'object') return result;
+  if (name === 'get_service_areas' || name === 'get_trucks_required') {
+    const list = result.areas ?? result.areaList ?? [];
+    return {
+      areaCount: list.length,
+      trucksPerShift: result.trucksPerShift,
+      trucksWhenEachTruckWorksMoreThanOneShift: result.trucksWhenEachTruckDoesAllShifts,
+      shiftMinutes: result.shiftMinutes,
+      shiftsPerDay: result.shiftsPerDay,
+      totalMinutes: result.totalMinutes,
+      totalContainers: result.totalContainers,
+      areas: list.map(({ id, name: label, containers, minutes, trucksAlone, tripsPerDay }) => ({ id, name: label, containers, minutes, trucks: trucksAlone, trips: tripsPerDay })),
+    };
+  }
+  if (name === 'get_area_collection_route') {
+    const { geometry, polygon, ...short } = result;
+    return short;
+  }
+  if (name === 'verify_truck_route') {
+    return {
+      truck: result.truck,
+      trips: result.checked?.map((item) => ({ wave: item.wave, trip: item.trip, gaps: item.gaps?.length ?? 0, connectedKm: item.connectedKm })),
+    };
+  }
+  const skip = new Set(['geometry', 'polygon', 'features', 'sites', 'checked', 'rows', 'vehicles', 'backlog']);
+  return Object.fromEntries(Object.entries(result).filter(([key]) => !skip.has(key)));
+}
+
 async function ask(question) {
   return withMcp((request) => answerWithTools(question, request));
 }
 async function answerWithTools(question, request) {
   const {tools} = await request('tools/list');
+  const offered = tools.filter((tool) => MODEL_TOOLS.has(tool.name));
   const messages = [
     { role: 'system', content: SYSTEM_PROMPT },
     { role: 'user', content: question },
@@ -53,32 +126,32 @@ async function answerWithTools(question, request) {
     let response;
     try {
       response = await fetch('http://127.0.0.1:11434/api/chat', {
-        method: 'POST', signal: AbortSignal.timeout(120000),
+        method: 'POST', signal: AbortSignal.timeout(300000),
         headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({model,messages,stream:false,think:false,
-          tools: tools.map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.inputSchema}}))}),
+        body: JSON.stringify({model,messages,stream:false,think:false,options:{temperature:0,num_ctx:8192},
+          tools: offered.map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.inputSchema}}))}),
       });
-    } catch {
+    } catch (error) {
+      if (error.name === 'TimeoutError' || error.name === 'AbortError') throw new Error('الموديل بطيء على هذا الجهاز. جرّب سؤالًا أقصر أو أعد المحاولة.');
       throw new Error('تعذّر الاتصال بـOllama المحلي. تأكد إنه شغّال.');
     }
     if (response.status===404) throw new Error('الموديل غير موجود في Ollama. نزّله بالأمر ollama pull '+model);
     if (!response.ok) throw new Error('Ollama تعذّر عليه الرد. تأكد إن الموديل يدعم استدعاء الأدوات.');
     const {message} = await response.json();
     if (!message) throw new Error('خدمة المساعد رجّعت ردًا فارغًا.');
-    if (!message.tool_calls?.length) return { answer: finalAnswer(message.content), map, verification };
-    messages.push(message);
-    for (const call of message.tool_calls) {
+    const calls = message.tool_calls?.length ? message.tool_calls : parseToolText(message.content);
+    if (!calls.length) return { answer: finalAnswer(message.content), map, verification };
+    messages.push({ role: 'assistant', content: message.content ?? '', tool_calls: calls });
+    for (const call of calls) {
       let result;
       try {
         const reply = await request('tools/call', {name:call.function.name, arguments:call.function.arguments});
         if (reply.isError) throw new Error(reply.content[0].text);
         result = JSON.parse(reply.content[0].text);
         if (call.function.name==='verify_truck_route') verification=result;
-        if (call.function.name==='get_disposal_destinations') map={layer:'destinations'};
-        if (result.truck) map = { truck: result.truck, wave: result.wave, trip: result.trip };
-        if (result.layer) map = { layer: result.layer, first:result.first, second:result.second, nodes:result.sites?.map(f=>f.properties.node) };
+        map = mapFor(call.function.name, result) ?? map;
       } catch (error) { result = { error: error.message }; }
-      messages.push({ role: 'tool', tool_name: call.function.name, content: JSON.stringify(result) });
+      messages.push({ role: 'tool', tool_name: call.function.name, content: JSON.stringify(modelResult(call.function.name, result)) });
     }
   }
   throw new Error('المساعد احتاج أكثر من عدد الاستعلامات المتاح.');
@@ -98,6 +171,9 @@ export async function handleRequest(req,res) {
     if (req.method === 'GET' && url.pathname === '/api/local-route') return json([shortestRoad(url.searchParams.get('from'), url.searchParams.get('to'))]);
     if (req.method === 'GET' && url.pathname === '/api/disposal') return json(await disposalRoute(Object.fromEntries(url.searchParams)));
     if (req.method === 'GET' && url.pathname === '/api/progress') return json(getProgress());
+    if (req.method === 'GET' && url.pathname === '/api/areas') {
+      return json(areaSummary({ areas: url.searchParams.get('areas') ?? undefined, shiftMinutes: url.searchParams.get('shift') ?? undefined }));
+    }
     if ((req.method === 'POST' && url.pathname === '/api/assistant') || (req.method === 'PATCH' && url.pathname === '/api/progress')) {
       let body = '';
       for await (const chunk of req) {

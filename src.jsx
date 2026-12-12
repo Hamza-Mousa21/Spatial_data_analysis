@@ -40,6 +40,7 @@ const mapLayers = [
   ['roads','شبكة الطرق','#a2a89f'],['sites','الحاويات المقترحة','#247f72'],
   ['route','خط الجولة','#086aab'],['stops','وقفات الجمع','#017a91'],
   ['calculated','المسار المحسوب','#7946a4'],['destinations','وجهات التفريغ','#865825'],
+  ['areas','مناطق الخدمة','#b4472b'],['area-route','مسار المنطقة','#0f766e'],
 ];
 function extent(points){
   const coords=points.map(xy);
@@ -70,6 +71,9 @@ function App(){
   const [info,setInfo] = useState(null);
   const [verification,setVerification] = useState(null);
   const [highlighted,setHighlighted] = useState([]);
+  const [areas,setAreas] = useState([]);
+  const [areaPath,setAreaPath] = useState(null);
+  const [areaBusy,setAreaBusy] = useState(false);
   const visible = id=>!hidden[id];
   const show = (...ids)=>setHidden(previous=>({...previous,...Object.fromEntries(ids.map(id=>[id,false]))}));
   const [problem,setProblem] = useState('');
@@ -96,7 +100,7 @@ function App(){
   const active = ordered.find(f=>f.properties.seq===selected)||next||ordered[0];
   const done = Object.values(status).filter(s=>s==='done').length;
   const blocked = Object.values(status).filter(s=>s==='blocked').length;
-  function resetMap(mode){setInfo(null);setVerification(null);setHighlighted([]);setDisposal([]);setAlternative(0);setView(mode==='transfer'?extent(Object.values(places).map(p=>p.point)):initialView);setProblem('');}
+  function resetMap(mode){setInfo(null);setVerification(null);setHighlighted([]);setDisposal([]);setAlternative(0);setAreas([]);setAreaPath(null);setView(mode==='transfer'?extent(Object.values(places).map(p=>p.point)):initialView);setProblem('');}
   function selectTruck(n, wave, tripNumber){
     setTruck(n);setTrip(wave && tripNumber ? tripKey({truck:n,wave,trip:tripNumber}) : '');setSelected(null);setTab('driver');resetMap();
   }
@@ -122,6 +126,17 @@ function App(){
     setBusy(true);setProblem('');
     navigator.geolocation.getCurrentPosition(({coords})=>routeTo('transfer',[coords.longitude,coords.latitude]),()=>{setProblem('تعذّر تحديد الموقع. اختار وقفة على الخريطة لحساب الطريق منها.');setBusy(false);},{timeout:10000});
   }
+  const areaPoints = list=>list.flatMap(a=>lines(a.polygon.geometry)).flat();
+  async function showAreas(){
+    setAreaBusy(true);setProblem('');
+    try{
+      const data=await api('areas');
+      setTab('planning');resetMap();setAreas(data.areas);show('areas');setLayer('sites');
+      setAnswer('عدد مناطق الخدمة '+number(data.areas.length)+'، وتحتاج '+number(data.trucksPerShift)+' شاحنة في الوردية الواحدة.');
+      const points=areaPoints(data.areas);
+      if(points.length)setView(extent(points));
+    }catch(e){setProblem(e.message);}finally{setAreaBusy(false);}
+  }
   async function ask(e){
     e.preventDefault();setBusy(true);setAnswer('');
     try{
@@ -134,6 +149,14 @@ function App(){
           (result.map.wave===undefined||f.properties.wave===result.map.wave) &&
           (result.map.trip===undefined||f.properties.trip===result.map.trip));
         setView(extent(found.flatMap(f=>lines(f.geometry)).flat()));
+      } else if(result.map?.layer==='areas'){
+        setTab('planning');resetMap();setAreas(result.map.areas||[]);show('areas');setLayer('sites');
+        const points=areaPoints(result.map.areas||[]);
+        if(points.length)setView(extent(points));
+      } else if(result.map?.layer==='area-route'){
+        setTab('planning');resetMap();setAreas(result.map.areas||[]);setAreaPath(result.map.route);show('areas','area-route');setLayer('sites');
+        const points=[...lines(result.map.route).flat(),...areaPoints(result.map.areas||[])];
+        if(points.length)setView(extent(points));
       } else if(result.map?.layer==='destinations'){
         setTab('transfer');resetMap('transfer');show('destinations');
         setView(extent(Object.values(places).map(p=>p.point)));
@@ -218,6 +241,13 @@ function App(){
                 onClick={()=>setInfo(['خلية السكان',number(count)+' ساكنًا تقديريًا'])}/>;
             })}
             {visible('roads') && roads.map((p,i)=><polyline key={i} points={line(p)} className="road"/>)}
+            {visible('areas') && areas.map(a=>lines(a.polygon.geometry).map((p,i)=><polygon key={'area'+a.id+'-'+i} points={line(p)} className="area"><title>{a.name}</title></polygon>))}
+            {visible('areas') && areas.map(a=>{
+              const ring=lines(a.polygon.geometry)[0];
+              const [cx,cy]=xy([ring.reduce((s,p)=>s+p[0],0)/ring.length,ring.reduce((s,p)=>s+p[1],0)/ring.length]);
+              return <text key={'label'+a.id} x={cx} y={cy} textAnchor="middle" className="area-label">{a.id}</text>;
+            })}
+            {visible('area-route') && areaPath && lines(areaPath).map((p,i)=><polyline key={'ar'+i} points={line(p)} className="area-route"/>)}
             {visible('sites') && (layer==='coverage'?coveragePoints:layer==='containers'?containers.features:sites.features).map((f,i)=>{
               const p=f.properties;
               const result=highlighted.includes(p.node);
@@ -263,6 +293,8 @@ function App(){
             const assignedRoute=routes.features.find(f=>tripKey(f.properties)===tripKey(assigned));
             setView(extent(lines(assignedRoute.geometry).flat()));
           }}>افتح جولة الموقع المختار</button>}
+          <button className="wide" disabled={areaBusy} onClick={showAreas}>{areaBusy?'جاري التقسيم…':'قسّم المدينة إلى مناطق خدمة'}</button>
+          {areas.length>0&&<p>{number(areas.length)} منطقة خدمة · {number(areas.reduce((s,a)=>s+(a.containers||0),0))} حاوية · {number(areas.reduce((s,a)=>s+(a.trucksAlone||0),0))} شاحنة إذا كان لكل منطقة شاحنة.</p>}
           {layer!=='coverage' && (selected?.properties ? <div className="next"><h3>الموقع المحدد</h3><p>{number(selected.properties.bins??selected.properties.bins_here)} حاويات · {number(selected.properties.pop)} ساكنًا تقديريًا</p></div>:<p>اختار نقطة من الخريطة لعرض عدد الحاويات والسكان المقدّر خدمتهم.</p>)}</section>}
         {tab==='supervisor' && <section className="card"><h2>حالة الوقفات المسجّلة</h2><div className="metrics"><div><b>{number(done)}</b><small>تم الجمع</small></div><div><b>{number(blocked)}</b><small>تعذّر الوصول</small></div><div><b>{number(stops.features.length-done-blocked)}</b><small>قيد الانتظار</small></div></div>
           <ul className="supervisor">{Object.entries(status).map(([id,state])=>{const [t,w,r,s]=id.split('-').map(Number);return <li key={id}><button onClick={()=>{selectTruck(t,w,r);setSelected(s);}}>شاحنة {number(t)} · وقفة {number(s)} · {statusText[state]}</button></li>;})}</ul></section>}

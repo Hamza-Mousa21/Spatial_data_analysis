@@ -2,6 +2,7 @@ import { shortestRoad } from './local-routing.mjs';
 import { layerCatalogue } from './layer-info.mjs';
 import { loadLayer } from './plan-data.mjs';
 import { scheduleTrips, dailyStatus } from './operations.mjs';
+import { areaSummary, areaRoute, fleetRequirement } from './zones.mjs';
 
 export { loadLayer };
 export const places = {
@@ -37,6 +38,9 @@ export const tools = [
   { name: 'get_daily_status', description: 'Get the recorded stop status of the current plan: counts of done, blocked and remaining stops, with the recorded rows.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'schedule_trips', description: 'Distribute the planned trips over a fleet for one shift. Duration model: 3 minutes per km, 1 minute per stop, 2 minutes per bin. Returns trips per vehicle and the trips that do not fit the shift.', inputSchema: { type: 'object', properties: { fleet: { type: 'integer', minimum: 1 }, shiftMinutes: { type: 'integer', minimum: 30 }, reserveMinutes: { type: 'integer', minimum: 0 } }, required: ['fleet', 'shiftMinutes'], additionalProperties: false } },
   { name: 'find_shortest_route', description: 'Find the shortest drivable route between two road-network nodes of the project, in the direction of travel. Returns distance in km and GeoJSON geometry.', inputSchema: { type: 'object', properties: { startNode: { type: 'string' }, endNode: { type: 'string' } }, required: ['startNode', 'endNode'], additionalProperties: false } },
+  { name: 'get_service_areas', description: 'Divide the containers of Nablus into service areas, so trucks are assigned to an area and not to single containers. Each area has an id, a name, a boundary polygon on the map, container count, kg per day, working minutes and trucks needed. The map draws all area boundaries. Use it when asked which areas, zones or parts of the city there are.', inputSchema: { type: 'object', properties: { areas: { type: 'integer', minimum: 2, maximum: 60 } }, additionalProperties: false } },
+  { name: 'get_trucks_required', description: 'Get the minimum number of trucks needed to collect all containers, with the 8 hour shift and the truck capacity. Pass shiftsPerDay when the question is about more than one shift per day. trucksPerShift is the fleet for one shift. trucksWhenEachTruckDoesAllShifts is the fleet when every truck works shiftsPerDay shifts, and it is smaller than trucksPerShift. The map draws all service areas. Use it for how many trucks.', inputSchema: { type: 'object', properties: { shiftMinutes: { type: 'integer', minimum: 60 }, shiftsPerDay: { type: 'integer', minimum: 1, maximum: 4 }, capacityKg: { type: 'integer', minimum: 500 } }, additionalProperties: false } },
+  { name: 'get_area_collection_route', description: 'Get the shortest collection route for one truck in one service area. Returns the road geometry, km, driving minutes, collection minutes, total minutes, container count, kg, trips per day and truck capacity. The map draws the area and the route. Use it when asked for the shortest path of an area.', inputSchema: { type: 'object', properties: { area: { type: 'integer', minimum: 1 }, shiftMinutes: { type: 'integer', minimum: 60 }, capacityKg: { type: 'integer', minimum: 500 } }, required: ['area'], additionalProperties: false } },
   { name: 'get_layer_catalogue', description: 'List the project GIS layers with their description, fields and feature count. Use it when asked which data or layers the project has. Pass a layer name to get one layer only.', inputSchema: { type: 'object', properties: { layer: { type: 'string' } }, additionalProperties: false } },
 ];
 export function callTool(name, args = {}) {
@@ -76,6 +80,22 @@ export function callTool(name, args = {}) {
       metres: Math.round(route.km * 1000),
       geojson: { type: 'Feature', properties: {}, geometry: route.geometry },
     };
+  }
+  if (name === 'get_service_areas') {
+    const result = areaSummary({ areas: args.areas });
+    return { layer: 'areas', ...result, capacityBins: Math.floor(result.areas[0]?.capacityBins ?? 0) };
+  }
+  if (name === 'get_trucks_required') {
+    const result = fleetRequirement({
+      shiftMinutes: args.shiftMinutes, shiftsPerDay: args.shiftsPerDay, capacityKg: args.capacityKg,
+    });
+    const shapes = areaSummary({ shiftMinutes: args.shiftMinutes, capacityKg: args.capacityKg });
+    return { layer: 'areas', ...result, areas: shapes.areas.map(({ id, name, polygon, containers, minutes, trucksAlone }) => ({ id, name, polygon, containers, minutes, trucksAlone })) };
+  }
+  if (name === 'get_area_collection_route') {
+    if (args.area === undefined) throw new Error('حدد رقم المنطقة أو اسمها.');
+    const result = areaRoute(args.area, { shiftMinutes: args.shiftMinutes, capacityKg: args.capacityKg });
+    return { layer: 'area-route', ...result };
   }
   if (name === 'get_layer_catalogue') {
     const layers = layerCatalogue();
