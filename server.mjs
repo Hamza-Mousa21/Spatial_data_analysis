@@ -1,0 +1,99 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { join, resolve, extname, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { places, disposalRoute, verifyTruckRoute } from './domain.mjs';
+import { withMcp } from './mcp-client.mjs';
+import { shortestRoad } from './local-routing.mjs';
+import {getProgress,updateProgress} from './progress.mjs';
+const root = fileURLToPath(new URL('./dist/', import.meta.url));
+const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json' };
+async function ask(question) {
+  return withMcp((request) => answerWithTools(question, request));
+}
+async function answerWithTools(question, request) {
+  const {tools} = await request('tools/list');
+  const messages = [
+    { role: 'system', content: 'أنت مساعد تشغيل لمشروع نفايات نابلس. أجب بالعربية. استخدم الأدوات للأرقام والمسارات، ووضّح أن المواقع والمسارات مقترحة. لا تخترع حالة الوقفات. إذا سُئلت عن التحقق من مسار شاحنة، استخدم verify_truck_route قبل تأكيد أي شيء. وضّح أن التحقق يخص الاتصال بين الوقفات على شبكة المشروع، وأنه لا يتحقق من قيود الشاحنات الميدانية أو طريق التفريغ.' },
+    { role: 'user', content: question },
+  ];
+  let map = null;
+  let verification = null;
+  for (let step = 0; step < 4; step++) {
+    const model = process.env.OLLAMA_MODEL || 'qwen3:4b';
+    let response;
+    try {
+      response = await fetch('http://127.0.0.1:11434/api/chat', {
+        method: 'POST', signal: AbortSignal.timeout(120000),
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({model,messages,stream:false,think:false,
+          tools: tools.map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.inputSchema}}))}),
+      });
+    } catch {
+      throw new Error('تعذّر الاتصال بـOllama المحلي. تأكد إنه شغّال.');
+    }
+    if (response.status===404) throw new Error('الموديل غير موجود في Ollama. نزّله بالأمر ollama pull '+model);
+    if (!response.ok) throw new Error('Ollama تعذّر عليه الرد. تأكد إن الموديل يدعم استدعاء الأدوات.');
+    const {message} = await response.json();
+    if (!message) throw new Error('خدمة المساعد رجّعت ردًا فارغًا.');
+    if (!message.tool_calls?.length) return { answer: message.content, map, verification };
+    messages.push(message);
+    for (const call of message.tool_calls) {
+      let result;
+      try {
+        const reply = await request('tools/call', {name:call.function.name, arguments:call.function.arguments});
+        if (reply.isError) throw new Error(reply.content[0].text);
+        result = JSON.parse(reply.content[0].text);
+        if (call.function.name==='verify_truck_route') verification=result;
+        if (call.function.name==='get_disposal_destinations') map={layer:'destinations'};
+        if (result.truck) map = { truck: result.truck, wave: result.wave, trip: result.trip };
+        if (result.layer) map = { layer: result.layer, first:result.first, second:result.second, nodes:result.sites?.map(f=>f.properties.node) };
+      } catch (error) { result = { error: error.message }; }
+      messages.push({ role: 'tool', tool_name: call.function.name, content: JSON.stringify(result) });
+    }
+  }
+  throw new Error('المساعد احتاج أكثر من عدد الاستعلامات المتاح.');
+}
+export async function handleRequest(req,res) {
+  const json = (data, status = 200) => {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(data));
+  };
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    if (req.method === 'GET' && url.pathname === '/api/places') return json(places);
+    if (req.method === 'GET' && url.pathname === '/api/verify-route') {
+      const value=key=>url.searchParams.has(key)?Number(url.searchParams.get(key)):undefined;
+      return json(verifyTruckRoute({truck:value('truck'),wave:value('wave'),trip:value('trip'),includeGeometry:url.searchParams.get('geometry')==='1' && url.searchParams.has('trip')}));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/local-route') return json([shortestRoad(url.searchParams.get('from'), url.searchParams.get('to'))]);
+    if (req.method === 'GET' && url.pathname === '/api/disposal') return json(await disposalRoute(Object.fromEntries(url.searchParams)));
+    if (req.method === 'GET' && url.pathname === '/api/progress') return json(getProgress());
+    if ((req.method === 'POST' && url.pathname === '/api/assistant') || (req.method === 'PATCH' && url.pathname === '/api/progress')) {
+      let body = '';
+      for await (const chunk of req) {
+        body += chunk;
+        if (body.length > 8192) return json({ error: 'السؤال طويل.' }, 413);
+      }
+      const payload = JSON.parse(body);
+      if (req.method === 'PATCH') return json(updateProgress(payload));
+      const { question } = payload;
+      if (typeof question !== 'string' || !question.trim() || question.length > 1000) return json({ error: 'اكتب سؤالًا لحد ١٠٠٠ حرف.' }, 400);
+      return json(await ask(question));
+    }
+    if (req.method !== 'GET' || url.pathname.startsWith('/api/')) return json({ error: 'المسار غير موجود.' }, 404);
+    const relative = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
+    const file = resolve(join(root, relative));
+    if (!file.startsWith(resolve(root) + sep)) return json({ error: 'المسار غير موجود.' }, 404);
+    const bytes = await readFile(file);
+    res.writeHead(200, { 'Content-Type': mime[extname(file)] || 'application/octet-stream' });
+    res.end(bytes);
+  } catch (error) {
+    if (!res.headersSent) json({ error: error.code === 'ENOENT' ? 'الملف غير موجود.' : error.message }, error.code === 'ENOENT' ? 404 : 400);
+    else res.end();
+  }
+}
+if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT || 4173);
+  createServer(handleRequest).listen(port, '127.0.0.1', () => console.log('http://127.0.0.1:' + port));
+}
