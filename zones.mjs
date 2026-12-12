@@ -106,51 +106,121 @@ function areaNumbers(group, options) {
   };
 }
 
-// Plain convex hull (monotone chain) on projected metres.
-function hull(lonlats) {
-  const lat0 = lonlats[0][1];
-  const scale = metre(lat0);
-  const flat = lonlats.map(([lon, lat]) => [lon * scale, lat * 111320]);
-  const sorted = [...flat].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const lower = [];
-  for (const p of sorted) {
-    while (lower.length >= 2 && cross(lower.at(-2), lower.at(-1), p) <= 0) lower.pop();
-    lower.push(p);
+// Nablus boundary. The service areas tile all of it, so the map has no gaps.
+const boundaryGeometry = loadLayer('boundary').features[0].geometry;
+const boundaryRings = boundaryGeometry.type === 'Polygon' ? boundaryGeometry.coordinates : boundaryGeometry.coordinates.flat();
+
+function insideBoundary(lon, lat) {
+  let inside = false;
+  for (const ring of boundaryRings) {
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[j];
+      if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) inside = !inside;
+    }
   }
-  const upper = [];
-  for (const p of [...sorted].reverse()) {
-    while (upper.length >= 2 && cross(upper.at(-2), upper.at(-1), p) <= 0) upper.pop();
-    upper.push(p);
-  }
-  return { ring: lower.slice(0, -1).concat(upper.slice(0, -1)), scale };
+  return inside;
 }
 
-// Grow the hull outward by about 120 m to show the area buffer on the map.
-function buffer(lonlats, metres = 120) {
-  if (lonlats.length < 3) {
-    const [lon, lat] = lonlats[0];
-    const dLat = metres / 111320;
-    const dLon = metres / metre(lat);
-    const box = [[lon - dLon, lat - dLat], [lon + dLon, lat - dLat], [lon + dLon, lat + dLat], [lon - dLon, lat + dLat]];
-    return [...box, box[0]];
+// Grid of cells that covers the boundary. Each cell belongs to one area.
+const grid = (() => {
+  const xs = boundaryRings.flat().map((p) => p[0]);
+  const ys = boundaryRings.flat().map((p) => p[1]);
+  const lonMin = Math.min(...xs);
+  const lonMax = Math.max(...xs);
+  const latMin = Math.min(...ys);
+  const latMax = Math.max(...ys);
+  const step = 0.0006;
+  const cols = Math.ceil((lonMax - lonMin) / step);
+  const rows = Math.ceil((latMax - latMin) / step);
+  const cells = [];
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const lon = lonMin + (col + 0.5) * step;
+      const lat = latMax - (row + 0.5) * step;
+      if (lat < latMin || !insideBoundary(lon, lat)) continue;
+      cells.push({ col, row, lon, lat });
+    }
   }
-  const { ring, scale } = hull(lonlats);
-  const out = ring.map((vertex, index) => {
-    const previous = ring[(index - 1 + ring.length) % ring.length];
-    const next = ring[(index + 1) % ring.length];
-    const before = [vertex[0] - previous[0], vertex[1] - previous[1]];
-    const after = [next[0] - vertex[0], next[1] - vertex[1]];
-    const n1 = Math.hypot(...before) || 1;
-    const n2 = Math.hypot(...after) || 1;
-    // Outward normal of the ring side.
-    const nx = -(before[1] / n1 + after[1] / n2);
-    const ny = before[0] / n1 + after[0] / n2;
-    const length = Math.hypot(nx, ny) || 1;
-    return [vertex[0] + (nx / length) * metres, vertex[1] + (ny / length) * metres];
-  });
-  const coordinates = out.map(([x, y]) => [Number((x / scale).toFixed(6)), Number((y / 111320).toFixed(6))]);
-  return [...coordinates, coordinates[0]];
+  return { cells, step, lonMin, latMax };
+})();
+
+// Follow the border between cells of one area and return closed rings.
+function traceRings(cells) {
+  const inside = new Set(cells.map(({ col, row }) => col + ',' + row));
+  const outgoing = new Map();
+  const add = (from, to) => {
+    if (!outgoing.has(from)) outgoing.set(from, []);
+    outgoing.get(from).push(to);
+  };
+  for (const { col, row } of cells) {
+    const a = col + ',' + row;
+    if (!inside.has(col + ',' + (row - 1))) add(a, col + 1 + ',' + row);
+    if (!inside.has(col + 1 + ',' + row)) add(col + 1 + ',' + row, col + 1 + ',' + (row + 1));
+    if (!inside.has(col + ',' + (row + 1))) add(col + 1 + ',' + (row + 1), col + ',' + (row + 1));
+    if (!inside.has(col - 1 + ',' + row)) add(col + ',' + (row + 1), a);
+  }
+  const rings = [];
+  for (const start of [...outgoing.keys()]) {
+    while (outgoing.get(start)?.length) {
+      const ring = [];
+      let point = start;
+      for (let guard = 0; guard < 100000; guard++) {
+        const list = outgoing.get(point);
+        if (!list?.length) break;
+        const next = list.pop();
+        if (!list.length) outgoing.delete(point);
+        ring.push(point);
+        point = next;
+        if (point === start) break;
+      }
+      if (ring.length > 3) rings.push(ring);
+    }
+  }
+  return rings;
+}
+
+// Douglas-Peucker on projected metres, so the outline stays light on the map.
+function simplify(points, tolerance = 40) {
+  if (points.length < 4) return points;
+  const scale = metre(points[0][1]);
+  const flat = points.map(([lon, lat]) => [lon * scale, lat * 111320]);
+  const keep = new Set([0, points.length - 1]);
+  const stack = [[0, points.length - 1]];
+  while (stack.length) {
+    const [first, last] = stack.pop();
+    const [ax, ay] = flat[first];
+    const [bx, by] = flat[last];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const length = Math.hypot(dx, dy) || 1;
+    let best = -1;
+    let farthest = tolerance;
+    for (let index = first + 1; index < last; index++) {
+      const [px, py] = flat[index];
+      const value = Math.abs(dy * px - dx * py + bx * ay - by * ax) / length;
+      if (value > farthest) { farthest = value; best = index; }
+    }
+    if (best !== -1) {
+      keep.add(best);
+      stack.push([first, best], [best, last]);
+    }
+  }
+  return [...keep].sort((a, b) => a - b).map((index) => points[index]);
+}
+
+const corner = (key) => {
+  const [col, row] = key.split(',').map(Number);
+  return [grid.lonMin + col * grid.step, grid.latMax - row * grid.step];
+};
+
+function territory(cells) {
+  if (!cells.length) return { type: 'MultiPolygon', coordinates: [] };
+  const rings = traceRings(cells)
+    .map((ring) => simplify(ring.map(corner)))
+    .filter((ring) => ring.length >= 3)
+    .map((ring) => [...ring, ring[0]]);
+  return { type: 'MultiPolygon', coordinates: rings.map((ring) => [ring]) };
 }
 
 const center = [35.254, 32.221];
@@ -174,13 +244,33 @@ export function serviceAreas(options = {}) {
   const count = Number.isInteger(wanted) && wanted > 0
     ? Math.min(60, wanted)
     : Math.max(4, Math.min(40, Math.round(lowerBound * 1.1)));
-  const areas = cluster(points, count).map((group, index) => {
+  const groups = cluster(points, count);
+  const centroids = groups.map((group) => {
+    const weight = group.reduce((sum, item) => sum + item.bins, 0);
+    return [
+      group.reduce((sum, item) => sum + item.lonlat[0] * item.bins, 0) / weight,
+      group.reduce((sum, item) => sum + item.lonlat[1] * item.bins, 0) / weight,
+    ];
+  });
+  // Every grid cell of the city goes to the nearest area centre, so the areas
+  // tile the whole boundary.
+  const cellsByArea = groups.map(() => []);
+  for (const cell of grid.cells) {
+    let best = 0;
+    let bestScore = Infinity;
+    centroids.forEach((centre, index) => {
+      const value = distance(centre, [cell.lon, cell.lat]);
+      if (value < bestScore) { bestScore = value; best = index; }
+    });
+    cellsByArea[best].push(cell);
+  }
+  const areas = groups.map((group, index) => {
     const lonlats = group.map((item) => item.lonlat);
     return {
       id: index + 1,
       name: areaName(index + 1, lonlats),
       nodes: group.map((item) => item.node),
-      polygon: { type: 'Feature', properties: { area: index + 1 }, geometry: { type: 'Polygon', coordinates: [buffer(lonlats)] } },
+      polygon: { type: 'Feature', properties: { area: index + 1 }, geometry: territory(cellsByArea[index]) },
       ...areaNumbers(group, options),
     };
   });
@@ -288,9 +378,11 @@ export function areaRoute(value, options = {}) {
 
 export function fleetRequirement(options = {}) {
   const result = serviceAreas(options);
+  const areaCount = Number(options.areas);
   const shiftsPerDay = Math.max(1, Number(options.shiftsPerDay) || 1);
   return {
     areas: result.areas.length,
+    areasRequested: Number.isInteger(areaCount) ? areaCount : undefined,
     totalMinutes: result.totalMinutes,
     shiftMinutes: result.shiftMinutes,
     shiftsPerDay,

@@ -28,7 +28,7 @@ const SYSTEM_PROMPT = `
 9. وضّح أن الأرقام تقديرية وأن حدود المناطق مقترحة.
 10. عند التحقق من مسار شاحنة قديم استخدم verify_truck_route، وعند السؤال عن الحاويات والسكان استخدم get_container_summary.
 11. لا تخترع حالة الوقفات، ولا تدّع أنك عرضت نتيجة على الخريطة إذا لم ترجع الأداة بيانات مكانية صالحة.
-12. إذا كان السؤال غير واضح، اطلب رقم المنطقة.
+12. أنت تخطط وتنفذ، لا ترفض مهمة. إذا طلب المستخدم عدد مناطق أو ساعات وردية أو ورديات في اليوم أو سعة شاحنة أو حاوية مختلفة، أعد استدعاء الأداة بهذه القيم ونفّذ الطلب ثم اعرض النتيجة الجديدة على الخريطة. مثال: «قسّم المدينة على 30 منطقة» أو «ماذا لو كانت الوردية 6 ساعات».
 `;
 
 // Map commands for the front end, taken from the tool that produced them.
@@ -92,6 +92,7 @@ function modelResult(name, result) {
       shiftsPerDay: result.shiftsPerDay,
       totalMinutes: result.totalMinutes,
       totalContainers: result.totalContainers,
+      areasRequested: result.areasRequested,
       areas: list.map(({ id, name: label, containers, minutes, trucksAlone, tripsPerDay }) => ({ id, name: label, containers, minutes, trucks: trucksAlone, trips: tripsPerDay })),
     };
   }

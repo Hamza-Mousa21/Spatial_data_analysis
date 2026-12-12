@@ -49,6 +49,8 @@ function extent(points){
   return [Math.min(...xs)-45,Math.min(...ys)-45,Math.max(...xs)-Math.min(...xs)+90,Math.max(...ys)-Math.min(...ys)+90];
 }
 const statusText = {done:'تم الجمع',blocked:'تعذّر الوصول'};
+const areaColors = ['#b4472b','#0f766e','#7c3aed','#b45309','#1d4ed8','#15803d'];
+const areaColor = id => areaColors[(Number(id)-1) % areaColors.length];
 async function api(path, options) {
   const response = await fetch('/api/'+path,options);
   const data = await response.json();
@@ -241,7 +243,7 @@ function App(){
                 onClick={()=>setInfo(['خلية السكان',number(count)+' ساكنًا تقديريًا'])}/>;
             })}
             {visible('roads') && roads.map((p,i)=><polyline key={i} points={line(p)} className="road"/>)}
-            {visible('areas') && areas.map(a=>lines(a.polygon.geometry).map((p,i)=><polygon key={'area'+a.id+'-'+i} points={line(p)} className="area"><title>{a.name}</title></polygon>))}
+            {visible('areas') && areas.map(a=>lines(a.polygon.geometry).map((p,i)=><polygon key={'area'+a.id+'-'+i} points={line(p)} className="area" style={{fill:areaColor(a.id),stroke:areaColor(a.id)}}><title>{a.name}</title></polygon>))}
             {visible('areas') && areas.map(a=>{
               const ring=lines(a.polygon.geometry)[0];
               const [cx,cy]=xy([ring.reduce((s,p)=>s+p[0],0)/ring.length,ring.reduce((s,p)=>s+p[1],0)/ring.length]);
