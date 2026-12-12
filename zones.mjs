@@ -368,6 +368,8 @@ function orderStops(stops) {
   return tour.slice(1, -1).map((index) => sources[index]);
 }
 
+const routeCache = new Map();
+
 // Collection route of one area: depot, the area stops, depot.
 export function areaRoute(value, options = {}) {
   const area = findArea(value);
@@ -390,6 +392,7 @@ export function areaRoute(value, options = {}) {
   const driveMinutes = km * model.minutesPerKm;
   const collectionMinutes = area.stops * model.minutesPerStop + area.containers * model.minutesPerBin;
   const minutes = Math.ceil(trips * (driveMinutes + unloadMinutes) + collectionMinutes);
+  routeCache.set(area.id, { lastNode: chain[chain.length - 2] });
   return {
     area: area.id,
     name: area.name,
@@ -410,6 +413,53 @@ export function areaRoute(value, options = {}) {
     gaps,
     narrowStreets,
     trafficLights,
+    firstNode: chain[0],
+    lastNode: chain[chain.length - 2],
+  };
+}
+
+const nearestNode = (point) => {
+  let best = null;
+  let bestDistance = Infinity;
+  for (const [id, at] of Object.entries(graph.nodes)) {
+    const value = distance(at, point);
+    if (value < bestDistance) { bestDistance = value; best = id; }
+  }
+  return { id: best, metres: bestDistance };
+};
+
+// Road from the last stop of an area to a disposal place. The project network
+// stops before the place, so the last part is a straight line.
+export function areaDisposal(value, destination) {
+  if (!destination?.point) throw new Error('حدد وجهة التفريغ.');
+  const area = findArea(value);
+  const cached = routeCache.get(area.id);
+  const lastNode = cached?.lastNode ?? [...orderStops(area.nodes)].pop();
+  const target = nearestNode(destination.point);
+  const pieces = [];
+  let km = 0;
+  let narrowStreets = 0;
+  let trafficLights = 0;
+  try {
+    const segment = shortestRoad(lastNode, target.id);
+    km += segment.km;
+    narrowStreets += segment.narrowStreets ?? 0;
+    trafficLights += segment.trafficLights ?? 0;
+    pieces.push(segment.geometry.coordinates);
+  } catch { /* no road to the last network node */ }
+  const straightKm = distance(point(target.id), destination.point) / 1000;
+  pieces.push([point(target.id), destination.point]);
+  km += straightKm;
+  return {
+    area: area.id,
+    name: area.name,
+    destination: destination.name,
+    km: Number(km.toFixed(2)),
+    straightKm: Number(straightKm.toFixed(2)),
+    minutes: Math.ceil(km * model.minutesPerKm),
+    narrowStreets,
+    trafficLights,
+    geometry: { type: 'MultiLineString', coordinates: pieces },
   };
 }
 

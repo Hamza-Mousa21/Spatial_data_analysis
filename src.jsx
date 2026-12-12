@@ -34,6 +34,39 @@ function StreetMap({view}){
 }
 const line = coords => coords.map(p=>xy(p).join(',')).join(' ');
 const lines = g => g.type === 'LineString' ? [g.coordinates] : g.type === 'Polygon' || g.type === 'MultiLineString' ? g.coordinates : g.coordinates.flat();
+// Direction arrows along a route, and a start and end marker.
+function Arrows({geometry,step=45,className='route-arrow'}){
+  const marks=[];
+  for(const part of lines(geometry)){
+    const points=part.map(xy);
+    let carry=step*0.5;
+    for(let i=1;i<points.length;i++){
+      const [x1,y1]=points[i-1],[x2,y2]=points[i];
+      const length=Math.hypot(x2-x1,y2-y1);
+      if(!length)continue;
+      let at=carry;
+      while(at<length){
+        const x=x1+(x2-x1)*at/length,y=y1+(y2-y1)*at/length;
+        const angle=Math.atan2(y2-y1,x2-x1)*180/Math.PI;
+        marks.push(<polygon key={marks.length} points="-7,-4.5 7,0 -7,4.5" transform={'translate('+x+' '+y+') rotate('+angle+')'} className={className}/>);
+        at+=step;
+      }
+      carry=at-length;
+    }
+  }
+  return <g>{marks}</g>;
+}
+function RouteEnds({geometry}){
+  const parts=lines(geometry).filter(part=>part.length);
+  if(!parts.length)return null;
+  const start=xy(parts[0][0]),end=xy(parts[parts.length-1].at(-1));
+  return <g>
+    <circle cx={start[0]} cy={start[1]} r={8} className="route-start"><title>بداية المسار</title></circle>
+    <circle cx={end[0]} cy={end[1]} r={8} className="route-end"><title>نهاية المسار</title></circle>
+    <text x={start[0]+12} y={start[1]-10} className="route-end-label">بداية</text>
+    <text x={end[0]+12} y={end[1]-10} className="route-end-label">نهاية</text>
+  </g>;
+}
 const initialView = extent([[35.210,32.198],[35.325,32.255]]);
 const mapLayers = [
   ['boundary','حدود نابلس','#7a8a7c'],['population','كثافة السكان التقديرية','#e19749'],
@@ -80,6 +113,8 @@ function App(){
   const [hiddenAreas,setHiddenAreas] = useState([]);
   const [areaPick,setAreaPick] = useState(null);
   const [areaInfo,setAreaInfo] = useState(null);
+  const [disposalTo,setDisposalTo] = useState('transfer');
+  const [disposalInfo,setDisposalInfo] = useState(null);
   const areaShown = id => !hiddenAreas.includes(id);
   const toggleArea = id => setHiddenAreas(previous => previous.includes(id) ? previous.filter(item=>item!==id) : [...previous,id]);
   const visible = id=>!hidden[id];
@@ -147,7 +182,7 @@ function App(){
     }catch(e){setProblem(e.message);}finally{setAreaBusy(false);}
   }
   async function pickArea(id){
-    setAreaPick(id);setAreaInfo(null);setAreaPath(null);setProblem('');
+    setAreaPick(id);setAreaInfo(null);setAreaPath(null);setDisposal([]);setDisposalInfo(null);setProblem('');
     if(!id){setHiddenAreas([]);setHidden(previous=>({...previous,sites:false}));return;}
     // Show only the chosen area, and zoom to it with its truck route.
     setHiddenAreas(areas.filter(a=>a.id!==id).map(a=>a.id));
@@ -160,6 +195,16 @@ function App(){
       if(points.length)setView(extent(points,140));
       setInfo([found?.name||('منطقة '+id),number(data.containers)+' حاوية · '+number(data.minutes)+' دقيقة']);
     }catch(e){setProblem(e.message);}
+  }
+  async function showDisposal(){
+    if(!areaPick)return;
+    setAreaBusy(true);setProblem('');
+    try{
+      const data=await api('area-disposal?'+new URLSearchParams({area:areaPick,to:disposalTo}));
+      setDisposalInfo(data);setDisposal([{geometry:data.geometry}]);setAlternative(0);show('calculated');
+      const points=[...lines(data.geometry).flat(),...(areaPath?lines(areaPath).flat():[])];
+      if(points.length)setView(extent(points,140));
+    }catch(e){setProblem(e.message);}finally{setAreaBusy(false);}
   }
   async function ask(e){
     e.preventDefault();setBusy(true);setAnswer('');
@@ -281,13 +326,11 @@ function App(){
             })}
             {visible('roads') && roads.map((p,i)=><polyline key={i} points={line(p)} className="road"/>)}
             {visible('areas') && areas.filter(a=>areaShown(a.id)).map(a=>lines(a.polygon.geometry).map((p,i)=><polygon key={'area'+a.id+'-'+i} points={line(p)} data-area={a.id} className={areaPick===a.id?'area picked':'area'} style={{fill:areaColor(a.id),stroke:areaColor(a.id)}} onClick={()=>pickArea(a.id)}><title>{a.name}</title></polygon>))}
-            {visible('areas') && areas.filter(a=>areaShown(a.id)).map(a=>{
-              const ring=lines(a.polygon.geometry)[0];
-              const [cx,cy]=xy([ring.reduce((s,p)=>s+p[0],0)/ring.length,ring.reduce((s,p)=>s+p[1],0)/ring.length]);
-              return <text key={'label'+a.id} x={cx} y={cy} textAnchor="middle" className="area-label" onClick={()=>pickArea(a.id)} style={{cursor:'pointer'}}>{a.id}</text>;
-            })}
             {visible('area-route') && areaPath && lines(areaPath).map((p,i)=><polyline key={'arc'+i} points={line(p)} className="area-route-casing"/>)}
             {visible('area-route') && areaPath && lines(areaPath).map((p,i)=><polyline key={'ar'+i} points={line(p)} className="area-route"/>)}
+            {visible('area-route') && areaPath && <Arrows geometry={areaPath}/>}
+            {visible('area-route') && areaPath && <RouteEnds geometry={areaPath}/>}
+            {visible('calculated') && disposal[alternative] && <Arrows geometry={disposal[alternative].geometry} className="route-arrow disposal-arrow"/>}
             {visible('sites') && (layer==='coverage'?coveragePoints:layer==='containers'?containers.features:sites.features).map((f,i)=>{
               const p=f.properties;
               const result=highlighted.includes(p.node);
@@ -301,6 +344,11 @@ function App(){
             {visible('destinations') && Object.values(places).map(({point,name})=>mark({geometry:{coordinates:point}},'destination',()=>setInfo([name,point[1].toFixed(5)+'° N · '+point[0].toFixed(5)+'° E']),name,7))}
             {visible('destinations') && tab==='driver' && mark(depot.features[0],'destination',()=>setInfo(['بداية الجولة','نقطة الانطلاق المخططة']),'نقطة انطلاق الجولة المخططة',5)}
             {visible('destinations') && Object.values(places).map(p=>{const [x,y]=xy(p.point);return <text key={p.name} x={x-11} y={y-12} textAnchor="end" direction="ltr" className="place-label">{p.name}</text>;})}
+            {visible('areas') && areas.filter(a=>areaShown(a.id)).map(a=>{
+              const ring=lines(a.polygon.geometry)[0];
+              const [cx,cy]=xy([ring.reduce((s,p)=>s+p[0],0)/ring.length,ring.reduce((s,p)=>s+p[1],0)/ring.length]);
+              return <text key={'label'+a.id} x={cx} y={cy} textAnchor="middle" className="area-label" onClick={()=>pickArea(a.id)} style={{cursor:'pointer'}}>{a.id}</text>;
+            })}
           </svg>
           <details className="layer-panel" open><summary>طبقات الخريطة</summary>
             {mapLayers.map(([id,label,color])=><label key={id}><input type="checkbox" checked={visible(id)} onChange={()=>setHidden(previous=>({...previous,[id]:!previous[id]}))}/><i style={{background:color}}/>{label}</label>)}
@@ -347,6 +395,9 @@ function App(){
               <p>سعة الشاحنة {number(areaInfo.capacityKg)} كغم (نحو {number(areaInfo.capacityBins)} حاوية) · الوردية {number(areaInfo.shiftMinutes)} دقيقة · {number(areaInfo.trucksAlone)} شاحنة.</p>
               <p>{number(areaInfo.kg)} كغم يوميًا. الخط المتقطع على الخريطة هو مسار الشاحنة.</p>
               <p>وصلات ضيقة {number(areaInfo.narrowStreets)} · إشارات مرور {number(areaInfo.trafficLights)}. يتجنّبها المسار إذا وجد طريقًا بديلًا.</p>
+              <div className="fields"><label>وجهة التفريغ<select value={disposalTo} onChange={e=>setDisposalTo(e.target.value)}><option value="transfer">محطة الصيرفي</option><option value="landfill">مكب زهرة الفنجان</option></select></label></div>
+              <button className="wide" disabled={areaBusy} onClick={showDisposal}>طريق التفريغ من المنطقة</button>
+              {disposalInfo&&<p>{number(disposalInfo.km)} كم · {number(disposalInfo.minutes)} دقيقة إلى {disposalInfo.destination}. آخر {number(disposalInfo.straightKm)} كم خط مستقيم خارج شبكة الطرق.</p>}
             </div>:<p>اختار منطقة من القائمة أو اضغط على الخريطة لعرض مسار شاحنتها.</p>}
           </div>}
           {layer!=='coverage' && (selected?.properties ? <div className="next"><h3>الموقع المحدد</h3><p>{number(selected.properties.bins??selected.properties.bins_here)} حاويات · {number(selected.properties.pop)} ساكنًا تقديريًا</p></div>:<p>اختار نقطة من الخريطة لعرض عدد الحاويات والسكان المقدّر خدمتهم.</p>)}</section>}
