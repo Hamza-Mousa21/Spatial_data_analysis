@@ -35,3 +35,6 @@ nav button.current{background:#d8efe6;color:#113b39}
 .area-list{margin-top:.4rem;border-top:1px solid #d8e2df;padding-top:.35rem;max-height:9rem;overflow:auto}
 .area-list small{font-size:.68rem;color:#486457}
 .area-list label{font-size:.66rem}
+.area{cursor:pointer}
+.area.picked{stroke-width:3.4;stroke-dasharray:none;fill-opacity:.3}
+.area-label{pointer-events:auto}

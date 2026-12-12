@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { places, disposalRoute, verifyTruckRoute } from './domain.mjs';
 import { withMcp } from './mcp-client.mjs';
 import { shortestRoad } from './local-routing.mjs';
-import { areaSummary } from './zones.mjs';
+import { areaSummary, areaRoute } from './zones.mjs';
 import {getProgress,updateProgress} from './progress.mjs';
 const root = fileURLToPath(new URL('./dist/', import.meta.url));
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json' };
@@ -171,6 +171,9 @@ export async function handleRequest(req,res) {
     if (req.method === 'GET' && url.pathname === '/api/progress') return json(getProgress());
     if (req.method === 'GET' && url.pathname === '/api/areas') {
       return json(areaSummary({ areas: url.searchParams.get('areas') ?? undefined, shiftMinutes: url.searchParams.get('shift') ?? undefined }));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/area-route') {
+      return json(areaRoute(url.searchParams.get('area'), { areas: url.searchParams.get('count') ?? undefined }));
     }
     if ((req.method === 'POST' && url.pathname === '/api/assistant') || (req.method === 'PATCH' && url.pathname === '/api/progress')) {
       let body = '';

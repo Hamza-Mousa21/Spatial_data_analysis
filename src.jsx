@@ -69,6 +69,7 @@ function App(){
   const [alternative,setAlternative] = useState(0);
   const [view,setView] = useState(initialView);
   const drag = useRef(null);
+  const moved = useRef(false);
   const [hidden,setHidden] = useState({population:true,roads:true});
   const [info,setInfo] = useState(null);
   const [verification,setVerification] = useState(null);
@@ -77,6 +78,8 @@ function App(){
   const [areaPath,setAreaPath] = useState(null);
   const [areaBusy,setAreaBusy] = useState(false);
   const [hiddenAreas,setHiddenAreas] = useState([]);
+  const [areaPick,setAreaPick] = useState(null);
+  const [areaInfo,setAreaInfo] = useState(null);
   const areaShown = id => !hiddenAreas.includes(id);
   const toggleArea = id => setHiddenAreas(previous => previous.includes(id) ? previous.filter(item=>item!==id) : [...previous,id]);
   const visible = id=>!hidden[id];
@@ -89,6 +92,7 @@ function App(){
   const [base,setBase] = useState(150);
   const [comparison,setComparison] = useState(200);
   useEffect(()=>{api('places').then(setPlaces).catch(()=>{});},[]);
+  useEffect(()=>{api('areas').then(data=>setAreas(data.areas)).catch(()=>{});},[]);
   useEffect(()=>{
     if(saving) return;
     let disposed=false;
@@ -105,7 +109,7 @@ function App(){
   const active = ordered.find(f=>f.properties.seq===selected)||next||ordered[0];
   const done = Object.values(status).filter(s=>s==='done').length;
   const blocked = Object.values(status).filter(s=>s==='blocked').length;
-  function resetMap(mode){setInfo(null);setVerification(null);setHighlighted([]);setDisposal([]);setAlternative(0);setAreas([]);setAreaPath(null);setHiddenAreas([]);setView(mode==='transfer'?extent(Object.values(places).map(p=>p.point)):initialView);setProblem('');}
+  function resetMap(mode){setInfo(null);setVerification(null);setHighlighted([]);setDisposal([]);setAlternative(0);setAreaPath(null);setAreaPick(null);setAreaInfo(null);setHiddenAreas([]);setView(mode==='transfer'?extent(Object.values(places).map(p=>p.point)):initialView);setProblem('');}
   function selectTruck(n, wave, tripNumber){
     setTruck(n);setTrip(wave && tripNumber ? tripKey({truck:n,wave,trip:tripNumber}) : '');setSelected(null);setTab('driver');resetMap();
   }
@@ -142,6 +146,17 @@ function App(){
       if(points.length)setView(extent(points));
     }catch(e){setProblem(e.message);}finally{setAreaBusy(false);}
   }
+  async function pickArea(id){
+    setAreaPick(id);setAreaInfo(null);setAreaPath(null);setProblem('');
+    if(!id)return;
+    try{
+      const data=await api('area-route?'+new URLSearchParams({area:id,count:areas.length}));
+      setAreaInfo(data);setAreaPath(data.geometry);show('areas','area-route');
+      const found=areas.find(a=>a.id===id);
+      if(found)setView(extent(lines(found.polygon.geometry).flat()));
+      setInfo([found?.name||('منطقة '+id),number(data.containers)+' حاوية · '+number(data.minutes)+' دقيقة']);
+    }catch(e){setProblem(e.message);}
+  }
   async function ask(e){
     e.preventDefault();setBusy(true);setAnswer('');
     try{
@@ -159,9 +174,10 @@ function App(){
         const points=areaPoints(result.map.areas||[]);
         if(points.length)setView(extent(points));
       } else if(result.map?.layer==='area-route'){
-        setTab('planning');resetMap();setAreas(result.map.areas||[]);setAreaPath(result.map.route);show('areas','area-route');setLayer('sites');
-        const points=[...lines(result.map.route).flat(),...areaPoints(result.map.areas||[])];
-        if(points.length)setView(extent(points));
+        setTab('planning');setAreaPath(null);setAreaInfo(null);setLayer('sites');show('areas','area-route');
+        if(!areas.length&&result.map.areas?.length)setAreas(result.map.areas);
+        const id=result.map.areas?.[0]?.id;
+        if(id)await pickArea(id);
       } else if(result.map?.layer==='destinations'){
         setTab('transfer');resetMap('transfer');show('destinations');
         setView(extent(Object.values(places).map(p=>p.point)));
@@ -212,13 +228,23 @@ function App(){
   function zoom(factor){setView(([x,y,w,h])=>[x+w*(1-factor)/2,y+h*(1-factor)/2,w*factor,h*factor]);}
   function startPan(e){
     if(e.button!==0 || e.target.closest('[data-identify], circle')) return;
+    if(e.target.closest('[data-area]')) return;
+    moved.current=false;
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current={x:e.clientX,y:e.clientY};
+  }
+  // The map pans with pointer capture, so a plain click can land on the svg.
+  // Find the area under the pointer before the click is lost.
+  function mapClick(e){
+    if(moved.current || e.target.closest('circle, [data-identify]')) return;
+    const under=document.elementsFromPoint(e.clientX,e.clientY).find(el=>el.matches?.('polygon[data-area]'));
+    if(under)pickArea(Number(under.getAttribute('data-area')));
   }
   function pan(e){
     if(!drag.current) return;
     const bounds=e.currentTarget.getBoundingClientRect();
     const dx=e.clientX-drag.current.x,dy=e.clientY-drag.current.y;
+    if(Math.abs(dx)+Math.abs(dy)>3) moved.current=true;
     drag.current={x:e.clientX,y:e.clientY};
     setView(([x,y,w,h])=>{
       const scale=Math.max(w/bounds.width,h/bounds.height);
@@ -236,7 +262,7 @@ function App(){
       <section className="map" aria-label="خريطة حاويات ومسارات نابلس">
         <div className="map-head"><b>خريطة عمليات نابلس</b><span>WGS 84</span></div>
         <div className="map-workspace">
-          <svg viewBox={view.join(' ')} aria-label="خريطة طبقات نابلس" onPointerDown={startPan} onPointerMove={pan} onLostPointerCapture={()=>{drag.current=null;}}>
+          <svg viewBox={view.join(' ')} aria-label="خريطة طبقات نابلس" onPointerDown={startPan} onPointerMove={pan} onClick={mapClick} onLostPointerCapture={()=>{drag.current=null;}}>
             <StreetMap view={view}/>
             {visible('boundary') && boundary.features.flatMap(f=>lines(f.geometry)).map((p,i)=><polygon key={i} points={line(p)} className="boundary"/>)}
             {visible('population') && population.features.filter(f=>f.properties.pop>0).map(f=>{
@@ -246,11 +272,11 @@ function App(){
                 onClick={()=>setInfo(['خلية السكان',number(count)+' ساكنًا تقديريًا'])}/>;
             })}
             {visible('roads') && roads.map((p,i)=><polyline key={i} points={line(p)} className="road"/>)}
-            {visible('areas') && areas.filter(a=>areaShown(a.id)).map(a=>lines(a.polygon.geometry).map((p,i)=><polygon key={'area'+a.id+'-'+i} points={line(p)} className="area" style={{fill:areaColor(a.id),stroke:areaColor(a.id)}}><title>{a.name}</title></polygon>))}
+            {visible('areas') && areas.filter(a=>areaShown(a.id)).map(a=>lines(a.polygon.geometry).map((p,i)=><polygon key={'area'+a.id+'-'+i} points={line(p)} data-area={a.id} className={areaPick===a.id?'area picked':'area'} style={{fill:areaColor(a.id),stroke:areaColor(a.id)}} onClick={()=>pickArea(a.id)}><title>{a.name}</title></polygon>))}
             {visible('areas') && areas.filter(a=>areaShown(a.id)).map(a=>{
               const ring=lines(a.polygon.geometry)[0];
               const [cx,cy]=xy([ring.reduce((s,p)=>s+p[0],0)/ring.length,ring.reduce((s,p)=>s+p[1],0)/ring.length]);
-              return <text key={'label'+a.id} x={cx} y={cy} textAnchor="middle" className="area-label">{a.id}</text>;
+              return <text key={'label'+a.id} x={cx} y={cy} textAnchor="middle" className="area-label" onClick={()=>pickArea(a.id)} style={{cursor:'pointer'}}>{a.id}</text>;
             })}
             {visible('area-route') && areaPath && lines(areaPath).map((p,i)=><polyline key={'ar'+i} points={line(p)} className="area-route"/>)}
             {visible('sites') && (layer==='coverage'?coveragePoints:layer==='containers'?containers.features:sites.features).map((f,i)=>{
@@ -301,6 +327,15 @@ function App(){
           }}>افتح جولة الموقع المختار</button>}
           <button className="wide" disabled={areaBusy} onClick={showAreas}>{areaBusy?'جاري التقسيم…':'قسّم المدينة إلى مناطق خدمة'}</button>
           {areas.length>0&&<p>{number(areas.length)} منطقة خدمة · {number(areas.reduce((s,a)=>s+(a.containers||0),0))} حاوية · {number(areas.reduce((s,a)=>s+(a.trucksAlone||0),0))} شاحنة إذا كان لكل منطقة شاحنة.</p>}
+          {areas.length>0&&<div className="next">
+            <label>اختار منطقة خدمة<select value={areaPick??''} onChange={e=>pickArea(Number(e.target.value)||null)}><option value="">—</option>{areas.map(a=><option key={a.id} value={a.id}>{a.id}. {a.name}</option>)}</select></label>
+            {areaInfo?<div>
+              <div className="metrics"><div><b>{number(areaInfo.containers)}</b><small>حاوية</small></div><div><b>{number(areaInfo.stops)}</b><small>وقفة</small></div><div><b>{number(areaInfo.tripsPerDay)}</b><small>رحلة</small></div></div>
+              <p>{number(areaInfo.km)} كم · قيادة {number(areaInfo.driveMinutes)} دقيقة · جمع {number(areaInfo.collectionMinutes)} دقيقة · المجموع {number(areaInfo.minutes)} دقيقة.</p>
+              <p>سعة الشاحنة {number(areaInfo.capacityKg)} كغم (نحو {number(areaInfo.capacityBins)} حاوية) · الوردية {number(areaInfo.shiftMinutes)} دقيقة · {number(areaInfo.trucksAlone)} شاحنة.</p>
+              <p>{number(areaInfo.kg)} كغم يوميًا. الخط المتقطع على الخريطة هو مسار الشاحنة.</p>
+            </div>:<p>اختار منطقة من القائمة أو اضغط على الخريطة لعرض مسار شاحنتها.</p>}
+          </div>}
           {layer!=='coverage' && (selected?.properties ? <div className="next"><h3>الموقع المحدد</h3><p>{number(selected.properties.bins??selected.properties.bins_here)} حاويات · {number(selected.properties.pop)} ساكنًا تقديريًا</p></div>:<p>اختار نقطة من الخريطة لعرض عدد الحاويات والسكان المقدّر خدمتهم.</p>)}</section>}
         {tab==='supervisor' && <section className="card"><h2>حالة الوقفات المسجّلة</h2><div className="metrics"><div><b>{number(done)}</b><small>تم الجمع</small></div><div><b>{number(blocked)}</b><small>تعذّر الوصول</small></div><div><b>{number(stops.features.length-done-blocked)}</b><small>قيد الانتظار</small></div></div>
           <ul className="supervisor">{Object.entries(status).map(([id,state])=>{const [t,w,r,s]=id.split('-').map(Number);return <li key={id}><button onClick={()=>{selectTruck(t,w,r);setSelected(s);}}>شاحنة {number(t)} · وقفة {number(s)} · {statusText[state]}</button></li>;})}</ul></section>}
