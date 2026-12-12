@@ -82,15 +82,13 @@ export function callTool(name, args = {}) {
     };
   }
   if (name === 'get_service_areas') {
-    const result = areaSummary({ areas: args.areas, shiftMinutes: args.shiftMinutes, capacityKg: args.capacityKg });
-    return { layer: 'areas', ...result, capacityBins: Math.floor(result.areas[0]?.capacityBins ?? 0) };
+    return { layer: 'areas', ...areaSummary({ areas: args.areas, shiftMinutes: args.shiftMinutes, capacityKg: args.capacityKg }) };
   }
   if (name === 'get_trucks_required') {
-    const result = fleetRequirement({
+    const { areaList, ...rest } = fleetRequirement({
       areas: args.areas, shiftMinutes: args.shiftMinutes, shiftsPerDay: args.shiftsPerDay, capacityKg: args.capacityKg,
     });
-    const shapes = areaSummary({ areas: args.areas, shiftMinutes: args.shiftMinutes, capacityKg: args.capacityKg });
-    return { layer: 'areas', ...result, areas: shapes.areas.map(({ id, name, polygon, containers, minutes, trucksAlone }) => ({ id, name, polygon, containers, minutes, trucksAlone })) };
+    return { layer: 'areas', ...rest, areas: areaList };
   }
   if (name === 'get_area_collection_route') {
     if (args.area === undefined) throw new Error('حدد رقم المنطقة أو اسمها.');

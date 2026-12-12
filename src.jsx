@@ -76,6 +76,9 @@ function App(){
   const [areas,setAreas] = useState([]);
   const [areaPath,setAreaPath] = useState(null);
   const [areaBusy,setAreaBusy] = useState(false);
+  const [hiddenAreas,setHiddenAreas] = useState([]);
+  const areaShown = id => !hiddenAreas.includes(id);
+  const toggleArea = id => setHiddenAreas(previous => previous.includes(id) ? previous.filter(item=>item!==id) : [...previous,id]);
   const visible = id=>!hidden[id];
   const show = (...ids)=>setHidden(previous=>({...previous,...Object.fromEntries(ids.map(id=>[id,false]))}));
   const [problem,setProblem] = useState('');
@@ -102,7 +105,7 @@ function App(){
   const active = ordered.find(f=>f.properties.seq===selected)||next||ordered[0];
   const done = Object.values(status).filter(s=>s==='done').length;
   const blocked = Object.values(status).filter(s=>s==='blocked').length;
-  function resetMap(mode){setInfo(null);setVerification(null);setHighlighted([]);setDisposal([]);setAlternative(0);setAreas([]);setAreaPath(null);setView(mode==='transfer'?extent(Object.values(places).map(p=>p.point)):initialView);setProblem('');}
+  function resetMap(mode){setInfo(null);setVerification(null);setHighlighted([]);setDisposal([]);setAlternative(0);setAreas([]);setAreaPath(null);setHiddenAreas([]);setView(mode==='transfer'?extent(Object.values(places).map(p=>p.point)):initialView);setProblem('');}
   function selectTruck(n, wave, tripNumber){
     setTruck(n);setTrip(wave && tripNumber ? tripKey({truck:n,wave,trip:tripNumber}) : '');setSelected(null);setTab('driver');resetMap();
   }
@@ -243,8 +246,8 @@ function App(){
                 onClick={()=>setInfo(['خلية السكان',number(count)+' ساكنًا تقديريًا'])}/>;
             })}
             {visible('roads') && roads.map((p,i)=><polyline key={i} points={line(p)} className="road"/>)}
-            {visible('areas') && areas.map(a=>lines(a.polygon.geometry).map((p,i)=><polygon key={'area'+a.id+'-'+i} points={line(p)} className="area" style={{fill:areaColor(a.id),stroke:areaColor(a.id)}}><title>{a.name}</title></polygon>))}
-            {visible('areas') && areas.map(a=>{
+            {visible('areas') && areas.filter(a=>areaShown(a.id)).map(a=>lines(a.polygon.geometry).map((p,i)=><polygon key={'area'+a.id+'-'+i} points={line(p)} className="area" style={{fill:areaColor(a.id),stroke:areaColor(a.id)}}><title>{a.name}</title></polygon>))}
+            {visible('areas') && areas.filter(a=>areaShown(a.id)).map(a=>{
               const ring=lines(a.polygon.geometry)[0];
               const [cx,cy]=xy([ring.reduce((s,p)=>s+p[0],0)/ring.length,ring.reduce((s,p)=>s+p[1],0)/ring.length]);
               return <text key={'label'+a.id} x={cx} y={cy} textAnchor="middle" className="area-label">{a.id}</text>;
@@ -266,6 +269,7 @@ function App(){
           </svg>
           <details className="layer-panel" open><summary>طبقات الخريطة</summary>
             {mapLayers.map(([id,label,color])=><label key={id}><input type="checkbox" checked={visible(id)} onChange={()=>setHidden(previous=>({...previous,[id]:!previous[id]}))}/><i style={{background:color}}/>{label}</label>)}
+            {areas.length>0&&<div className="area-list"><small>مناطق الخدمة</small>{areas.map(a=><label key={'area-toggle-'+a.id}><input type="checkbox" checked={areaShown(a.id)} onChange={()=>toggleArea(a.id)}/><i style={{background:areaColor(a.id)}}/>{a.id}. {a.name}</label>)}</div>}
           </details>
           <div className="zoom"><button onClick={()=>zoom(.8)} aria-label="تكبير">+</button><button onClick={()=>zoom(1.25)} aria-label="تصغير">−</button><button onClick={()=>setView(tab==='transfer'?extent(Object.values(places).map(p=>p.point)):initialView)} aria-label="إعادة ضبط الخريطة">⌂</button></div>
           {info&&<div className="feature-info"><button onClick={()=>setInfo(null)} aria-label="إغلاق التفاصيل">×</button><b>{info[0]}</b><small>{info[1]}</small></div>}

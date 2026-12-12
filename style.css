@@ -32,3 +32,6 @@ nav button.current{background:#d8efe6;color:#113b39}
 .area-label{font-size:9px;font-weight:bold;fill:#7c2d14;paint-order:stroke;stroke:#fff;stroke-width:2.5px;pointer-events:none}
 .area-route{fill:none;stroke:#0f766e;stroke-width:3.4;stroke-linejoin:round;stroke-linecap:round;stroke-dasharray:9 5;vector-effect:non-scaling-stroke}
 .area{fill-opacity:.16}
+.area-list{margin-top:.4rem;border-top:1px solid #d8e2df;padding-top:.35rem;max-height:9rem;overflow:auto}
+.area-list small{font-size:.68rem;color:#486457}
+.area-list label{font-size:.66rem}

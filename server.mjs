@@ -59,8 +59,6 @@ const MODEL_TOOLS = new Set([
   'get_container_summary', 'get_daily_status', 'get_disposal_destinations',
   'get_layer_catalogue', 'verify_truck_route',
 ]);
-const WRITE_TOOLS = new Set([...MODEL_TOOLS]);
-
 // Small models sometimes print the tool call as text. Read it and run it.
 function parseToolText(content) {
   const text = String(content ?? '');
@@ -72,7 +70,7 @@ function parseToolText(content) {
       const value = JSON.parse(text.slice(start, end + 1));
       const name = value.function?.name ?? value.name;
       const args = value.function?.arguments ?? value.arguments ?? {};
-      if (WRITE_TOOLS.has(name)) return [{ function: { name, arguments: typeof args === 'string' ? JSON.parse(args) : args } }];
+      if (MODEL_TOOLS.has(name)) return [{ function: { name, arguments: typeof args === 'string' ? JSON.parse(args) : args } }];
     } catch { /* try the next closing brace */ }
     end = text.lastIndexOf('}', end - 1);
   }
@@ -92,7 +90,6 @@ function modelResult(name, result) {
       shiftsPerDay: result.shiftsPerDay,
       totalMinutes: result.totalMinutes,
       totalContainers: result.totalContainers,
-      areasRequested: result.areasRequested,
       areas: list.map(({ id, name: label, containers, minutes, trucksAlone, tripsPerDay }) => ({ id, name: label, containers, minutes, trucks: trucksAlone, trips: tripsPerDay })),
     };
   }

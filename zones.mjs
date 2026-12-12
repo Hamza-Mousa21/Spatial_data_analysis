@@ -19,13 +19,13 @@ for (const row of rows) {
   item.min = Math.min(item.min, row.min_from_start ?? Infinity);
   byNode.set(node, item);
 }
-export const containers = [...byNode.values()];
+const containers = [...byNode.values()];
 const totalBins = containers.reduce((sum, item) => sum + item.bins, 0);
 const totalKg = containers.reduce((sum, item) => sum + item.kg, 0);
 const kgPerBin = totalKg / totalBins;
 
 // Duration and capacity model of the project.
-export const model = {
+const model = {
   speedKmh: 20,
   minutesPerKm: 3,
   minutesPerStop: 1,
@@ -275,7 +275,7 @@ export function serviceAreas(options = {}) {
     };
   });
   const totalMinutes = areas.reduce((sum, area) => sum + area.minutes, 0);
-  cache = { areas, shiftMinutes };
+  cache = areas;
   return {
     areas,
     shiftMinutes,
@@ -283,7 +283,6 @@ export function serviceAreas(options = {}) {
     totalContainers: totalBins,
     totalKg: Number(totalKg.toFixed(1)),
     trucksPerShift: Math.ceil(totalMinutes / shiftMinutes),
-    trucksIfEachAreaHasItsOwnTruck: areas.reduce((sum, area) => sum + area.trucksAlone, 0),
   };
 }
 
@@ -297,7 +296,7 @@ export function areaSummary(options = {}) {
 }
 
 export function findArea(value) {
-  const list = (cache ?? serviceAreas()).areas;
+  const list = cache ?? serviceAreas().areas;
   const text = String(value ?? '').trim();
   const number = Number(text.replace(/[^\d]/g, ''));
   const found = list.find((area) => area.id === Number(text)) ||
@@ -378,20 +377,16 @@ export function areaRoute(value, options = {}) {
 
 export function fleetRequirement(options = {}) {
   const result = serviceAreas(options);
-  const areaCount = Number(options.areas);
   const shiftsPerDay = Math.max(1, Number(options.shiftsPerDay) || 1);
   return {
     areas: result.areas.length,
-    areasRequested: Number.isInteger(areaCount) ? areaCount : undefined,
     totalMinutes: result.totalMinutes,
     shiftMinutes: result.shiftMinutes,
     shiftsPerDay,
     trucksPerShift: result.trucksPerShift,
-    trucksIfEachAreaHasItsOwnTruck: result.trucksIfEachAreaHasItsOwnTruck,
-    trucksPerDayWithOneShift: result.trucksPerShift,
     trucksWhenEachTruckDoesAllShifts: Math.ceil(result.totalMinutes / (result.shiftMinutes * shiftsPerDay)),
     totalContainers: result.totalContainers,
     totalKg: result.totalKg,
-    areaList: result.areas.map(({ id, name, containers, kg, minutes, trucksAlone, tripsPerDay }) => ({ id, name, containers, kg, minutes, trucksAlone, tripsPerDay })),
+    areaList: result.areas.map(({ nodes, ...area }) => area),
   };
 }
