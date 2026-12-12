@@ -8,13 +8,42 @@ import { shortestRoad } from './local-routing.mjs';
 import {getProgress,updateProgress} from './progress.mjs';
 const root = fileURLToPath(new URL('./dist/', import.meta.url));
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json' };
+// Rules adapted from the project assistant prompt in ai_assistant/app.py.
+const SYSTEM_PROMPT = `
+أنت مساعد تشغيل لمشروع نفايات نابلس. أجب بالعربية وبأسلوب واضح ومختصر.
+
+قواعد مهمة:
+1. استخدم الأدوات للحصول على بيانات المشروع الحقيقية. لا تخترع أرقامًا أو نتائج.
+2. اذكر المسافة والوحدات عند توفرها (كم، م، دقيقة).
+3. عند السؤال عن التحقق من مسار شاحنة، استخدم verify_truck_route قبل تأكيد أي شيء.
+4. عند السؤال عن جولات شاحنة معينة، استخدم get_truck_route.
+5. عند السؤال عن مواقع الحاويات أو تغطيتها، استخدم get_bin_sites أو compare_coverage.
+6. عند السؤال عن وجهات التفريغ، استخدم get_disposal_destinations.
+7. عند السؤال عن بيانات المشروع أو طبقاته أو حقوله، استخدم get_layer_catalogue.
+8. عند السؤال عن إجمالي الحاويات أو السكان أو النفايات اليومية، استخدم get_container_summary. وعن ملخص الخطة، استخدم get_route_summary.
+9. عند السؤال عن حالة وقفات اليوم، استخدم get_daily_status. وعن جدولة الشاحنات أو الوردية، استخدم schedule_trips.
+10. عند السؤال عن مسافة أو طريق بين عقدتين على الشبكة، استخدم find_shortest_route.
+11. وضّح أن المواقع والمسارات مقترحة، وأن التحقق يخص الاتصال بين الوقفات على شبكة المشروع، ولا يتحقق من قيود الشاحنات الميدانية أو طريق التفريغ.
+12. لا تخترع حالة الوقفات، ولا تدّع أنك عرضت نتيجة على الخريطة إذا لم ترجع الأداة بيانات مكانية صالحة.
+13. إذا كان المطلوب غير محدد، اطلب رقم الشاحنة أو رقم الجولة.
+
+نموذج مدة الرحلة المنشور في المشروع (ai_assistant/build_shift_estimates.py): سرعة 20 كم/س، دقيقة لكل وقفة، دقيقتان لكل حاوية، زائد دقائق التفريغ. اذكر أنه تقدير ولا تحسبه إلا إذا طُلب.
+`;
+
+// Qwen3 can put its reasoning before the answer, even with think:false. Keep only the answer.
+const finalAnswer = (content) => {
+  const text = String(content ?? '');
+  const marker = text.lastIndexOf('</think>');
+  return (marker === -1 ? text : text.slice(marker + '</think>'.length)).trim();
+};
+
 async function ask(question) {
   return withMcp((request) => answerWithTools(question, request));
 }
 async function answerWithTools(question, request) {
   const {tools} = await request('tools/list');
   const messages = [
-    { role: 'system', content: 'أنت مساعد تشغيل لمشروع نفايات نابلس. أجب بالعربية. استخدم الأدوات للأرقام والمسارات، ووضّح أن المواقع والمسارات مقترحة. لا تخترع حالة الوقفات. إذا سُئلت عن التحقق من مسار شاحنة، استخدم verify_truck_route قبل تأكيد أي شيء. وضّح أن التحقق يخص الاتصال بين الوقفات على شبكة المشروع، وأنه لا يتحقق من قيود الشاحنات الميدانية أو طريق التفريغ.' },
+    { role: 'system', content: SYSTEM_PROMPT },
     { role: 'user', content: question },
   ];
   let map = null;
@@ -36,7 +65,7 @@ async function answerWithTools(question, request) {
     if (!response.ok) throw new Error('Ollama تعذّر عليه الرد. تأكد إن الموديل يدعم استدعاء الأدوات.');
     const {message} = await response.json();
     if (!message) throw new Error('خدمة المساعد رجّعت ردًا فارغًا.');
-    if (!message.tool_calls?.length) return { answer: message.content, map, verification };
+    if (!message.tool_calls?.length) return { answer: finalAnswer(message.content), map, verification };
     messages.push(message);
     for (const call of message.tool_calls) {
       let result;
@@ -94,6 +123,6 @@ export async function handleRequest(req,res) {
   }
 }
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.PORT || 4173);
+  const port = Number(process.env.PORT) || 4173;
   createServer(handleRequest).listen(port, '127.0.0.1', () => console.log('http://127.0.0.1:' + port));
 }

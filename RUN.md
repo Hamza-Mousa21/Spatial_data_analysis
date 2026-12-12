@@ -40,6 +40,26 @@ npm start
 
 يمكن ربط عميل MCP مستقل بالأمر `node /absolute/path/to/nablus-bin/mcp.mjs` باستخدام نقل stdio. أدوات MCP المتوفرة للقراءة فقط.
 
+## إعداد هذا الجهاز
+
+1. Node.js 22 أو أحدث (الجهاز فيه 24).
+2. Ollama مثبّت للمستخدم الحالي في `%LOCALAPPDATA%\Programs\Ollama`. شغّل `ollama serve` أو افتح تطبيق Ollama من قائمة ابدأ.
+3. الموديل `qwen3:4b` منزّل مرة واحدة بالأمر `ollama pull qwen3:4b`.
+4. `npm start` ثم افتح http://127.0.0.1:4173. إذا كان المتغيّر `PORT` غير صالح أو صفرًا يستخدم الخادم 4173.
+
+ملفات المساعد النصية الأصلية محفوظة في `ai_assistant/`. يستخدم المشروع منها:
+
+- `ai_assistant/app.py`: قواعد المساعد في رسالة النظام (`server.mjs`).
+- `ai_assistant/layer_catalogue.py`: أوصاف الطبقات في `layer-info.mjs`، وتظهر للمساعد عبر أداة MCP `get_layer_catalogue`.
+- `ai_assistant/build_shift_estimates.py`: نموذج تقدير مدة الرحلة المذكور في رسالة النظام، ومستخدَم في `operations.mjs` (٣ دقائق لكل كم، دقيقة لكل وقفة، دقيقتان لكل حاوية).
+- `ai_assistant/mcp_server.py`: أدوات المساعد. المتوفر منها محليًا: `get_container_summary` و`get_route_summary` و`find_shortest_route` و`get_daily_status` و`schedule_trips`.
+- `ai_assistant/operations.py`: منطق الحالة اليومية وجدولة الورديات، منقول إلى `operations.mjs`.
+- `ai_assistant/operations_ui.py` و`test_mcp_client.py`: مرجع فقط، لا يعملان هنا.
+
+أدوات البحث عن المباني (`search_buildings` و`get_building_info` و`find_nearest_containers` و`analyze_container_coverage` و`find_route_to_building`) تحتاج طبقات المباني في `nablus.gpkg`، وهذا الملف غير موجود في المجلد، لذلك ليست متاحة في المساعد.
+
+جواب الموديل يُعرض بعد حذف نص تفكيره، لأن Qwen3 قد يضعه قبل الجواب.
+
 ## مصادر البيانات
 
 طبقات التطبيق من `nablus.gpkg` وشبكة الطرق من `nablus_drive.graphml` في مشروع nablus-waste-gis. بيانات الطرق من OpenStreetMap. النقاط والجولات من نموذج التخطيط القائم في المشروع.

@@ -2,7 +2,7 @@ import {mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {loadLayer} from './domain.mjs';
+import {loadLayer} from './plan-data.mjs';
 
 const stops = loadLayer('planned_stops').features;
 const planId = createHash('sha256').update(JSON.stringify(stops.map(stop=>stop.properties))).digest('hex').slice(0,16);

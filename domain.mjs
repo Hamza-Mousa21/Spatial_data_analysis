@@ -1,7 +1,9 @@
-import { readFileSync } from 'node:fs';
 import { shortestRoad } from './local-routing.mjs';
+import { layerCatalogue } from './layer-info.mjs';
+import { loadLayer } from './plan-data.mjs';
+import { scheduleTrips, dailyStatus } from './operations.mjs';
 
-export const loadLayer = (name) => JSON.parse(readFileSync(new URL('./data/' + name + '.json', import.meta.url)));
+export { loadLayer };
 export const places = {
   transfer: { name: 'محطة الصيرفي', point: [35.30566, 32.23814] },
   landfill: { name: 'مكب زهرة الفنجان', point: [35.207831, 32.379858] },
@@ -22,6 +24,7 @@ const stops = loadLayer('planned_stops').features;
 const sites = loadLayer('allocated_sites').features;
 const coverage = loadLayer('planned_coverage').features;
 const depotNode=String(loadLayer('depot').features[0].properties.node);
+const containers = loadLayer('containers').features.map(({ properties }) => properties);
 const matchesTruck = ({ properties }, truck) => properties.truck === truck;
 export const tools = [
   { name: 'get_bin_sites', description: 'Get proposed bin sites ranked by population served. Each item includes map coordinates.', inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 30 } }, additionalProperties: false } },
@@ -29,10 +32,59 @@ export const tools = [
   { name: 'compare_coverage', description: 'Compare two counts of proposed sites using the existing cumulative coverage model at 150 metres on the project road network. Counts must be from 1 up to the size of the current plan.', inputSchema: {type:'object',properties:{first:{type:'integer',minimum:1,maximum:coverage.length},second:{type:'integer',minimum:1,maximum:coverage.length}},required:['first','second'],additionalProperties:false} },
   { name: 'verify_truck_route', description: 'Verify directed road connectivity from depot through consecutive stops for a truck. Use whenever asked to check or confirm the truck route. Specify wave and trip together to check one trip, or omit both to check all trips.', inputSchema: {type:'object',properties:{truck:{type:'integer',minimum:1,maximum:52},wave:{type:'integer',minimum:1},trip:{type:'integer',minimum:1}},required:['truck'],additionalProperties:false} },
   { name: 'get_disposal_destinations', description: 'Get the Sayrafi transfer station and Zahrat al-Finjan landfill.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'get_container_summary', description: 'Get container counts, estimated population and daily waste for Nablus. Use it for totals and general figures.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'get_route_summary', description: 'Get summary statistics of the current planned collection plan: trips, stops, distance in km, bins and waste in kg.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'get_daily_status', description: 'Get the recorded stop status of the current plan: counts of done, blocked and remaining stops, with the recorded rows.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'schedule_trips', description: 'Distribute the planned trips over a fleet for one shift. Duration model: 3 minutes per km, 1 minute per stop, 2 minutes per bin. Returns trips per vehicle and the trips that do not fit the shift.', inputSchema: { type: 'object', properties: { fleet: { type: 'integer', minimum: 1 }, shiftMinutes: { type: 'integer', minimum: 30 }, reserveMinutes: { type: 'integer', minimum: 0 } }, required: ['fleet', 'shiftMinutes'], additionalProperties: false } },
+  { name: 'find_shortest_route', description: 'Find the shortest drivable route between two road-network nodes of the project, in the direction of travel. Returns distance in km and GeoJSON geometry.', inputSchema: { type: 'object', properties: { startNode: { type: 'string' }, endNode: { type: 'string' } }, required: ['startNode', 'endNode'], additionalProperties: false } },
+  { name: 'get_layer_catalogue', description: 'List the project GIS layers with their description, fields and feature count. Use it when asked which data or layers the project has. Pass a layer name to get one layer only.', inputSchema: { type: 'object', properties: { layer: { type: 'string' } }, additionalProperties: false } },
 ];
 export function callTool(name, args = {}) {
   if (name === 'verify_truck_route') return verifyTruckRoute(args);
   if (name === 'get_disposal_destinations') return places;
+  if (name === 'get_container_summary') {
+    return {
+      containers: containers.length,
+      population: Math.round(containers.reduce((sum, item) => sum + (item.pop || 0), 0)),
+      wasteKgPerDay: Number(containers.reduce((sum, item) => sum + (item.kg_day || 0), 0).toFixed(1)),
+    };
+  }
+  if (name === 'get_route_summary') {
+    const trips = loadLayer('planned_routes').features.map(({ properties }) => properties);
+    return {
+      trips: trips.length,
+      trucks: new Set(trips.map((trip) => trip.truck)).size,
+      stops: trips.reduce((sum, trip) => sum + trip.stops, 0),
+      km: Number(trips.reduce((sum, trip) => sum + trip.km, 0).toFixed(2)),
+      bins: trips.reduce((sum, trip) => sum + trip.bins, 0),
+      kg: Number(trips.reduce((sum, trip) => sum + trip.kg, 0).toFixed(1)),
+    };
+  }
+  if (name === 'get_daily_status') return dailyStatus();
+  if (name === 'schedule_trips') {
+    const shiftMinutes = Number(args.shiftMinutes);
+    if (!Number.isInteger(shiftMinutes)) throw new Error('أدخل مدة الوردية بالدقائق.');
+    return scheduleTrips(Number(args.fleet), shiftMinutes, Number(args.reserveMinutes ?? 0));
+  }
+  if (name === 'find_shortest_route') {
+    if (!args.startNode || !args.endNode) throw new Error('حدد عقدتي البداية والنهاية.');
+    const route = shortestRoad(String(args.startNode), String(args.endNode));
+    return {
+      startNode: String(args.startNode),
+      endNode: String(args.endNode),
+      km: Number(route.km.toFixed(3)),
+      metres: Math.round(route.km * 1000),
+      geojson: { type: 'Feature', properties: {}, geometry: route.geometry },
+    };
+  }
+  if (name === 'get_layer_catalogue') {
+    const layers = layerCatalogue();
+    if (args.layer === undefined) return { total: layers.length, layers };
+    const wanted = String(args.layer).trim().toLowerCase();
+    const found = layers.find((item) => item.name === wanted);
+    if (!found) throw new Error('الطبقة غير موجودة في بيانات المشروع.');
+    return found;
+  }
   if (name === 'compare_coverage') {
     const find = rank => coverage.find(f=>f.properties.rank===rank)?.properties.cum_pct;
     const base = find(args.first), candidate = find(args.second);
