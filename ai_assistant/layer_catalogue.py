@@ -20,6 +20,7 @@ LAYER_DESCRIPTIONS = {
     "proposed_bins": "Proposed container locations.",
     "route_stops": "Truck route stops and their sequence.",
     "sairafi_station": "Al-Sairafi waste transfer station.",
+    "structural_plan": "Approved Nablus structural plan (المخطط الهيكلي) land use zones, from the MoLG GeoMOLG portal.",
 
 }
 

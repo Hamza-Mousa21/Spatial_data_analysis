@@ -34,6 +34,7 @@ function StreetMap({view}){
   return tiles;
 }
 const line = coords => coords.map(p=>xy(p).join(',')).join(' ');
+const pxLine = points => points.map(p=>p[0]+','+p[1]).join(' ');
 const lines = g => g.type === 'LineString' ? [g.coordinates] : g.type === 'Polygon' || g.type === 'MultiLineString' ? g.coordinates : g.coordinates.flat();
 // Direction arrows along a route, and a start and end marker.
 function Arrows({geometry,step=45,className='route-arrow'}){
@@ -49,7 +50,7 @@ function Arrows({geometry,step=45,className='route-arrow'}){
       while(at<length){
         const x=x1+(x2-x1)*at/length,y=y1+(y2-y1)*at/length;
         const angle=Math.atan2(y2-y1,x2-x1)*180/Math.PI;
-        marks.push(<polygon key={marks.length} points="-7,-4.5 7,0 -7,4.5" transform={'translate('+x+' '+y+') rotate('+angle+')'} className={className}/>);
+        marks.push(<polygon key={marks.length} points="-4,-2.4 4,0 -4,2.4" transform={'translate('+x+' '+y+') rotate('+angle+')'} className={className}/>);
         at+=step;
       }
       carry=at-length;
@@ -60,17 +61,26 @@ function Arrows({geometry,step=45,className='route-arrow'}){
 function RouteEnds({geometry}){
   const parts=lines(geometry).filter(part=>part.length);
   if(!parts.length)return null;
-  const start=xy(parts[0][0]),end=xy(parts[parts.length-1].at(-1));
+  const start=xy(parts[0][0]);
+  const lastPart=parts[parts.length-1];
+  const finish=xy(lastPart.at(-1));
+  // The area route returns to the depot, so the last point equals the first.
+  // In that case mark the last stop before the return.
+  const loops=Math.hypot(finish[0]-start[0],finish[1]-start[1])<3 && lastPart.length>1;
+  const end=loops?xy(lastPart[0]):finish;
   return <g>
-    <circle cx={start[0]} cy={start[1]} r={8} className="route-start"><title>بداية المسار</title></circle>
-    <circle cx={end[0]} cy={end[1]} r={8} className="route-end"><title>نهاية المسار</title></circle>
-    <text x={start[0]+12} y={start[1]-10} className="route-end-label">بداية</text>
-    <text x={end[0]+12} y={end[1]-10} className="route-end-label">نهاية</text>
+    <circle cx={start[0]} cy={start[1]} r={13} className="route-start-halo"/>
+    <circle cx={start[0]} cy={start[1]} r={7} className="route-start"><title>بداية المسار</title></circle>
+    <text x={start[0]} y={start[1]-18} textAnchor="middle" className="route-end-label">بداية</text>
+    <circle cx={end[0]} cy={end[1]} r={13} className="route-end-halo"/>
+    <circle cx={end[0]} cy={end[1]} r={7} className="route-end"><title>نهاية المسار</title></circle>
+    <text x={end[0]} y={end[1]-18} textAnchor="middle" className="route-end-label">{loops?'آخر وقفة':'نهاية'}</text>
   </g>;
 }
 const initialView = extent([[35.210,32.198],[35.325,32.255]]);
 const mapLayers = [
-  ['boundary','حدود نابلس','#7a8a7c'],['population','كثافة السكان التقديرية','#e19749'],
+  ['boundary','حدود نابلس','#7a8a7c'],['structural','المخطط الهيكلي · استخدامات الأرض','#5b6f9c'],
+  ['population','كثافة السكان التقديرية','#e19749'],
   ['roads','شبكة الطرق','#a2a89f'],['sites','الحاويات المقترحة','#247f72'],
   ['route','خط الجولة','#086aab'],['stops','وقفات الجمع','#017a91'],
   ['calculated','المسار المحسوب','#7946a4'],['destinations','وجهات التفريغ','#865825'],
@@ -85,6 +95,20 @@ function extent(points,pad=45){
 const statusText = {done:'تم الجمع',blocked:'تعذّر الوصول'};
 const areaColors = ['#b4472b','#0f766e','#7c3aed','#b45309','#1d4ed8','#15803d'];
 const areaColor = id => areaColors[(Number(id)-1) % areaColors.length];
+// Structural plan classes, grouped from the GeoMOLG land use names.
+const planGroups = [
+  [/البلدة القديمة/,'البلدة القديمة'],[/سكن أ/,'سكن أ'],[/سكن ب/,'سكن ب'],[/سكن ج/,'سكن ج'],
+  [/مركز تجاري/,'مركز تجاري رئيسي'],[/تجاري/,'تجاري'],[/صناع|حرفي|محاجر/,'صناعي وحرفي'],
+  [/مباني عامة|سفارات|محطة تنقية|مواقف/,'مباني عامة وخدمات'],[/حدائق|حديقة|خضراء|حرم|واد/,'مناطق خضراء'],
+  [/أثار|آثار/,'آثار'],[/مقابر/,'مقابر'],[/مخيمات/,'مخيمات'],[/زراعي|زراعية/,'زراعي'],
+  [/شارع/,'شوارع'],[/اراضي دولة/,'أراضي دولة'],
+];
+const planColors = {'البلدة القديمة':'#8a4b2a','سكن أ':'#1f7a4d','سكن ب':'#4e9c6a','سكن ج':'#8cc39c',
+  'مركز تجاري رئيسي':'#b02418','تجاري':'#e0723f','صناعي وحرفي':'#7c3aed','مباني عامة وخدمات':'#1d4ed8',
+  'مناطق خضراء':'#3f9e4f','آثار':'#a16207','مقابر':'#6b7280','مخيمات':'#b91c1c','زراعي':'#a3a02c',
+  'شوارع':'#8a8f87','أراضي دولة':'#0e7490','غير محدد':'#7a8a7c'};
+const planClass = name => (planGroups.find(([re])=>re.test(name))||[null,'غير محدد'])[1];
+const metresPerPixel = 360/world*111320*Math.cos(32.22*Math.PI/180);
 async function api(path, options) {
   const response = await fetch('/api/'+path,options);
   const data = await response.json();
@@ -104,12 +128,13 @@ function App(){
   const [view,setView] = useState(initialView);
   const drag = useRef(null);
   const moved = useRef(false);
-  const [hidden,setHidden] = useState({population:true,roads:true});
+  const [hidden,setHidden] = useState({population:true,roads:true,structural:true});
   const [info,setInfo] = useState(null);
   const [verification,setVerification] = useState(null);
   const [highlighted,setHighlighted] = useState([]);
   const [areas,setAreas] = useState([]);
   const [areaPath,setAreaPath] = useState(null);
+  const [trackStep,setTrackStep] = useState(0);
   const [areaBusy,setAreaBusy] = useState(false);
   const [hiddenAreas,setHiddenAreas] = useState([]);
   const [areaPick,setAreaPick] = useState(null);
@@ -130,10 +155,35 @@ function App(){
   const [question,setQuestion] = useState('');
   const [answer,setAnswer] = useState('');
   const [layer,setLayer] = useState('sites');
+  const [plan,setPlan] = useState(null);
+  const [planBusy,setPlanBusy] = useState(false);
+  const [planError,setPlanError] = useState('');
+  const [planTry,setPlanTry] = useState(0);
   const [base,setBase] = useState(150);
   const [comparison,setComparison] = useState(200);
   useEffect(()=>{api('places').then(setPlaces).catch(()=>{});},[]);
   useEffect(()=>{api('areas').then(data=>setAreas(data.areas)).catch(()=>{});},[]);
+  useEffect(()=>{
+    if(hidden.structural||plan||planBusy) return;
+    setPlanBusy(true);setPlanError('');
+    api('structural-plan').then(data=>{setPlan(data);setProblem('');}).catch(()=>setPlanError('تعذّر تحميل المخطط الهيكلي')).finally(()=>setPlanBusy(false));
+  },[hidden.structural,planTry]);
+  // Zones of the approved structural plan, with the shapes prepared for the map.
+  const planZones = useMemo(()=>{
+    if(!plan?.features) return null;
+    return plan.features.map((f,i)=>{
+      const name=f.properties?.land_use||'غير محدد';
+      const outer=f.geometry?.coordinates?.[0];
+      if(!outer||outer.length<4) return null;
+      const ring=outer.map(xy);
+      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,area=0;
+      for(const [x,y] of ring){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+      for(let k=0;k<ring.length;k++){const [ax,ay]=ring[k],[bx,by]=ring[(k+1)%ring.length];area+=ax*by-bx*ay;}
+      const cls=planClass(name);
+      return {id:i,name,cls,color:planColors[cls],ring,box:[x0,y0,x1,y1],dunum:Math.abs(area/2)*metresPerPixel**2/1000,
+        year:f.properties?.approval_year||null};
+    }).filter(Boolean);
+  },[plan]);
   useEffect(()=>{
     if(saving) return;
     let disposed=false;
@@ -142,6 +192,22 @@ function App(){
     const timer=setInterval(refresh,5000);
     return ()=>{disposed=true;clearInterval(timer);};
   },[saving]);
+  // Points to step through on the area route: depot start, each stop, depot end.
+  const track = useMemo(()=>{
+    if(!areaPath) return null;
+    const parts=lines(areaPath).filter(part=>part.length);
+    if(!parts.length) return null;
+    const world=[xy(parts[0][0])];
+    for(const part of parts) world.push(xy(part.at(-1)));
+    return world;
+  },[areaPath]);
+  useEffect(()=>{ setTrackStep(0); },[track]);
+  useEffect(()=>{
+    if(!track||!track[trackStep]) return;
+    const [tx,ty]=track[trackStep];
+    setView(([x,y,w,h])=>[tx-w/2,ty-h/2,w,h]);
+  },[trackStep,track]);
+  const trackLabel = !track ? '' : trackStep<=0 ? 'نقطة الانطلاق' : trackStep>=track.length-1 ? 'نهاية المسار' : 'الوقفة '+number(trackStep)+' من '+number(track.length-2);
   const trips = routes.features.filter(f=>f.properties.truck===truck);
   const route = trips.find(f=>tripKey(f.properties)===trip)||trips[0];
   const key = tripKey(route.properties);
@@ -353,11 +419,14 @@ function App(){
                 onClick={()=>setInfo(['خلية السكان',number(count)+' ساكنًا تقديريًا'])}/>;
             })}
             {visible('roads') && roads.map((p,i)=><polyline key={i} points={line(p)} className="road"/>)}
+            {visible('structural') && planZones && planZones.filter(z=>z.box[0]<view[0]+view[2]&&z.box[2]>view[0]&&z.box[1]<view[1]+view[3]&&z.box[3]>view[1]).map(z=><polygon key={'plan'+z.id} points={pxLine(z.ring)} data-identify="" className="plan-zone" style={{fill:z.color,stroke:z.color}}
+              onClick={()=>setInfo([z.name, number(z.dunum)+' دونم'+(z.year?' · مصدق '+z.year:'')])}><title>{z.name}</title></polygon>)}
             {visible('areas') && areas.filter(a=>areaShown(a.id)).map(a=>lines(a.polygon.geometry).map((p,i)=><polygon key={'area'+a.id+'-'+i} points={line(p)} data-area={a.id} className={areaPick===a.id?'area picked':'area'} style={{fill:areaColor(a.id),stroke:areaColor(a.id)}} onClick={()=>pickArea(a.id)}><title>{a.name}</title></polygon>))}
             {visible('area-route') && areaPath && lines(areaPath).map((p,i)=><polyline key={'arc'+i} points={line(p)} className="area-route-casing"/>)}
-            {visible('area-route') && areaPath && lines(areaPath).map((p,i)=><polyline key={'ar'+i} points={line(p)} className="area-route"/>)}
+            {visible('area-route') && areaPath && lines(areaPath).map((p,i)=><polyline key={'ar'+i} points={line(p)} className={track && i<trackStep?'area-route done':'area-route'}/>)}
             {visible('area-route') && areaPath && <Arrows geometry={areaPath}/>}
             {visible('area-route') && areaPath && <RouteEnds geometry={areaPath}/>}
+            {visible('area-route') && areaPath && track && track[trackStep] && <g><circle cx={track[trackStep][0]} cy={track[trackStep][1]} r={16} className="track-pulse"/><circle cx={track[trackStep][0]} cy={track[trackStep][1]} r={7} className="track-dot"><title>موقع الشاحنة</title></circle></g>}
             {startCoord && <circle cx={xy(startCoord)[0]} cy={xy(startCoord)[1]} r={8} className="start-point"><title>نقطة البداية</title></circle>}
             {visible('calculated') && disposal[alternative] && <Arrows geometry={disposal[alternative].geometry} className="route-arrow disposal-arrow"/>}
             {visible('sites') && (layer==='coverage'?coveragePoints:layer==='containers'?containers.features:sites.features).map((f,i)=>{
@@ -369,23 +438,42 @@ function App(){
             {tab==='driver' && visible('route') && lines(route.geometry).map((p,i)=><polyline key={i} points={line(p)} className="route"/>)}
             {tab==='driver' && visible('route') && checkedTrip?.geometry && lines(checkedTrip.geometry).map((p,i)=><polyline key={i} points={line(p)} className="verified-route"/>)}
             {tab==='driver' && visible('stops') && ordered.map(f=>mark(f,gapStops.has(f.properties.seq)?'stop gap':active===f?'active':'stop '+(status[key+'-'+f.properties.seq]||''),()=>{setSelected(f.properties.seq);setInfo(['وقفة '+number(f.properties.seq),number(f.properties.bins)+' حاويات']);},'وقفة '+f.properties.seq,active===f?7:4))}
-            {visible('calculated') && disposal[alternative] && lines(disposal[alternative].geometry).map((p,i)=><polyline key={i} points={line(p)} className="disposal"/>)}
+            {visible('calculated') && disposal[alternative] && lines(disposal[alternative].geometry).map((p,i)=><polyline key={'dc'+i} points={line(p)} className="disposal-casing"/>)}
+            {visible('calculated') && disposal[alternative] && lines(disposal[alternative].geometry).map((p,i)=><polyline key={'d'+i} points={line(p)} className="disposal"/>)}
             {visible('destinations') && Object.values(places).map(({point,name})=>mark({geometry:{coordinates:point}},'destination',()=>setInfo([name,point[1].toFixed(5)+'° N · '+point[0].toFixed(5)+'° E']),name,7))}
             {visible('destinations') && tab==='driver' && mark(depot.features[0],'destination',()=>setInfo(['بداية الجولة','نقطة الانطلاق المخططة']),'نقطة انطلاق الجولة المخططة',5)}
             {visible('destinations') && Object.values(places).map(p=>{const [x,y]=xy(p.point);return <text key={p.name} x={x-11} y={y-12} textAnchor="end" direction="ltr" className="place-label">{p.name}</text>;})}
+            {visible('structural') && !planZones && (planError
+              ? <g className="plan-wait plan-error"><text x={view[0]+view[2]/2} y={view[1]+view[3]/2-7} textAnchor="middle">{planError}</text><text x={view[0]+view[2]/2} y={view[1]+view[3]/2+13} textAnchor="middle" className="plan-hint">تحقق من الاتصال وأعد المحاولة</text></g>
+              : <text x={view[0]+view[2]/2} y={view[1]+view[3]/2} textAnchor="middle" className="plan-wait">جاري تحميل المخطط الهيكلي…</text>)}
             {visible('areas') && areas.filter(a=>areaShown(a.id)).map(a=>{
               const ring=lines(a.polygon.geometry)[0];
               const [cx,cy]=xy([ring.reduce((s,p)=>s+p[0],0)/ring.length,ring.reduce((s,p)=>s+p[1],0)/ring.length]);
               return <text key={'label'+a.id} x={cx} y={cy} textAnchor="middle" className="area-label" onClick={()=>pickArea(a.id)} style={{cursor:'pointer'}}>{a.id}</text>;
             })}
           </svg>
-          <details className="layer-panel" open><summary>طبقات الخريطة</summary>
+          <details className="layer-panel"><summary>طبقات الخريطة</summary>
             {mapLayers.map(([id,label,color])=><label key={id}><input type="checkbox" checked={visible(id)} onChange={()=>setHidden(previous=>({...previous,[id]:!previous[id]}))}/><i style={{background:color}}/>{label}</label>)}
+            {visible('structural') && <details className="area-list"><summary>فئات المخطط الهيكلي</summary>
+              {planZones
+                ? <>
+                  {[...new Set(planZones.map(z=>z.cls))].map(cls=>{
+                    const count=planZones.filter(z=>z.cls===cls).length;
+                    return <label key={cls}><i style={{background:planColors[cls]}}/>{cls} ({number(count)})</label>;
+                  })}
+                  <small>المصدر: المخططات الهيكلية المصدقة، وزارة الحكم المحلي (GeoMOLG).</small>
+                </>
+                : <>{planError
+                  ? <><small className="plan-error-text">{planError}. تحقق من الاتصال بالإنترنت.</small><button className="plan-retry" onClick={()=>{setPlanError('');setPlanTry(n=>n+1);}}>إعادة المحاولة</button></>
+                  : <small>{planBusy?'جاري تحميل المخطط الهيكلي…':'المخطط الهيكلي غير محمّل.'}</small>}</>}
+            </details>}
             {areas.length>0&&<details className="area-list"><summary>مناطق الخدمة ({number(areas.length)})</summary>
               <div className="area-actions"><button onClick={()=>setHiddenAreas(areas.map(a=>a.id))}>إخفاء الكل</button><button onClick={()=>setHiddenAreas([])}>إظهار الكل</button></div>
               {areas.map(a=><label key={'area-toggle-'+a.id}><input type="checkbox" checked={areaShown(a.id)} onChange={()=>toggleArea(a.id)}/><i style={{background:areaColor(a.id)}}/>{a.id}. {a.name}</label>)}
             </details>}
           </details>
+          {visible('area-route') && areaPath && <div className="route-legend"><span><i className="legend-start"/>بداية</span><span><i className="legend-end"/>آخر وقفة</span><span><i className="legend-line"/>المسار</span></div>}
+          {visible('area-route') && areaPath && track && <div className="track-panel"><button onClick={()=>setTrackStep(s=>Math.max(0,s-1))} disabled={trackStep<=0}>السابق</button><span>{trackLabel}</span><button onClick={()=>setTrackStep(s=>Math.min(track.length-1,s+1))} disabled={trackStep>=track.length-1}>التالي</button></div>}
           <div className="zoom"><button onClick={()=>zoom(.8)} aria-label="تكبير">+</button><button onClick={()=>zoom(1.25)} aria-label="تصغير">−</button><button onClick={()=>setView(tab==='transfer'?extent(Object.values(places).map(p=>p.point)):initialView)} aria-label="إعادة ضبط الخريطة">⌂</button></div>
           {info&&<div className="feature-info"><button onClick={()=>setInfo(null)} aria-label="إغلاق التفاصيل">×</button><b>{info[0]}</b><small>{info[1]}</small></div>}
         </div>

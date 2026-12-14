@@ -28,6 +28,14 @@ nav button.current{background:#d8efe6;color:#113b39}
 @media(max-width:750px){.map{min-height:420px}.layer-panel{padding:.35rem .45rem}.layer-panel label{font-size:.65rem}.map-foot{font-size:.64rem}}
 .verified-route{fill:none;stroke:#19ad97;stroke-width:3;stroke-linejoin:round;stroke-linecap:round}.verified-key{font-size:.83rem;color:#126667}
 .map-workspace .boundary{fill:transparent;pointer-events:none}.place-label{font:bold 15px Arial;fill:#542400;stroke:white;stroke-width:4px;paint-order:stroke;pointer-events:none}.map-foot a{color:inherit}
+.layer-panel .area-list{max-height:5.5rem}
+.plan-zone{fill-opacity:.3;stroke-width:.8;stroke-opacity:.7;vector-effect:non-scaling-stroke;cursor:pointer}
+.plan-zone:hover{fill-opacity:.55}
+.plan-wait{font:12px Arial;fill:#486457}
+.plan-wait.plan-error{fill:#8f2f1b;font:bold 15px Arial}
+.plan-hint{font:12px Arial;fill:#7c2d14;font-weight:normal}
+.plan-error-text{color:#b4472b}
+.plan-retry{margin-inline-start:.4rem;font:inherit;padding:.15rem .5rem;border:1px solid #b4472b;border-radius:4px;background:#fff5f1;color:#7c2d14;cursor:pointer}
 .area{fill:#b4472b14;stroke:#b4472b;stroke-width:1.6;stroke-dasharray:7 4;vector-effect:non-scaling-stroke}
 .area-label{font-size:9px;font-weight:bold;fill:#7c2d14;paint-order:stroke;stroke:#fff;stroke-width:2.5px;pointer-events:none}
 .area-route{fill:none;stroke:#0f766e;stroke-width:3.4;stroke-linejoin:round;stroke-linecap:round;stroke-dasharray:9 5;vector-effect:non-scaling-stroke}
@@ -43,10 +51,31 @@ nav button.current{background:#d8efe6;color:#113b39}
 .area-actions button{font-size:.64rem;padding:.15rem .4rem}
 .area-route-casing{fill:none;stroke:#fff;stroke-width:4;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .area-route{stroke:#0b5f57;stroke-width:2.2;stroke-dasharray:none}
-.route-arrow{fill:#0b5f57;stroke:#fff;stroke-width:0.9;pointer-events:none}
+.route-arrow{fill:#0b5f57;stroke:#fff;stroke-width:0.5;pointer-events:none}
 
 .disposal-arrow{fill:#7741a6}
-.route-start{fill:#15803d;stroke:#fff;stroke-width:2.5}
-.route-end{fill:#b91c1c;stroke:#fff;stroke-width:2.5}
+.route-start-halo{fill:#16a34a30;stroke:none}
+.route-end-halo{fill:#dc262630;stroke:none}
+.route-start{fill:#16a34a;stroke:#fff;stroke-width:3}
+.route-end{fill:#dc2626;stroke:#fff;stroke-width:3}
+.route-legend{position:absolute;left:.7rem;bottom:.7rem;display:flex;gap:.6rem;background:#ffffffee;border:1px solid #bdcec7;border-radius:9px;padding:.35rem .6rem;font-size:.7rem;color:#1f2937;box-shadow:0 2px 8px #203b3022}
+.route-legend span{display:flex;align-items:center;gap:.28rem}
+.route-legend i{width:.6rem;height:.6rem;border-radius:50%;display:inline-block}
+.route-legend .legend-start{background:#16a34a}
+.route-legend .legend-end{background:#dc2626}
+.route-legend .legend-line{width:1.1rem;height:.22rem;border-radius:2px;background:#0b5f57}
+.area-route.done{stroke:#0b5f57;stroke-width:2.4}
+.track-panel{position:absolute;left:.7rem;top:8.4rem;z-index:3;display:flex;align-items:center;gap:.4rem;background:#ffffffee;border:1px solid #bdcec7;border-radius:999px;padding:.22rem .3rem;box-shadow:0 2px 10px #203b3022;font-size:.72rem;color:#12332a}
+.track-panel span{white-space:nowrap;padding:0 .25rem;min-width:7rem;text-align:center}
+.track-panel button{border-radius:999px;padding:.24rem .6rem}
+.track-dot{fill:#0284c7;stroke:#fff;stroke-width:3}
+.track-pulse{fill:#0284c733;stroke:#0284c7;stroke-width:1.5;animation:trackPulse 1.4s ease-out infinite}
+@keyframes trackPulse{0%{opacity:.9;r:9}100%{opacity:0;r:22}}
 .route-end-label{font-size:10px;font-weight:bold;fill:#1f2937;paint-order:stroke;stroke:#fff;stroke-width:3px;pointer-events:none}
 .start-point{fill:#15803d;stroke:#fff;stroke-width:2.5}
+.disposal-casing{fill:none;stroke:#fff;stroke-width:6;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.disposal{stroke:#6d28d9;stroke-width:2.8;stroke-dasharray:none;filter:drop-shadow(0 1px 1px #0003)}
+.area-route-casing{stroke-width:2.4}
+.area-route{stroke:#0b5f57;stroke-width:1.2;stroke-dasharray:none;filter:none}
+.area:hover{fill-opacity:.26}
+.area.picked{filter:drop-shadow(0 2px 6px #0f766e55)}

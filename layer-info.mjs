@@ -21,6 +21,7 @@ export const LAYER_DESCRIPTIONS = {
   roads: 'Road network of the study area.',
   route_stops: 'Truck route stops and their sequence.',
   sairafi_station: 'Al-Sairafi waste transfer station.',
+  structural_plan: 'Approved Nablus structural plan (المخطط الهيكلي) land use zones, from the MoLG GeoMOLG portal.',
 };
 
 const DATA_DIRECTORY = new URL('./data/', import.meta.url);

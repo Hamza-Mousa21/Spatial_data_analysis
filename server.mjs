@@ -8,6 +8,7 @@ import { withMcp } from './mcp-client.mjs';
 import { shortestRoad } from './local-routing.mjs';
 import { areaSummary, areaRoute, areaDisposal, nearestGraphNode, shortestPathBetweenPoints, shortestPathFromStreetToArea, shortestPathBetweenNodes } from './zones.mjs';
 import {getProgress,updateProgress} from './progress.mjs';
+import {structuralPlan} from './structural-plan.mjs';
 const root = fileURLToPath(new URL('./dist/', import.meta.url));
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json' };
 // Rules adapted from the project assistant prompt in ai_assistant/app.py,
@@ -201,6 +202,14 @@ export async function handleRequest(req,res) {
     }
     if (req.method === 'GET' && url.pathname === '/api/street-to-area') {
       return json(shortestPathFromStreetToArea(url.searchParams.get('street'), url.searchParams.get('area')));
+    }
+    if (req.method === 'GET' && url.pathname === '/api/structural-plan') {
+      try {
+        const data = await structuralPlan();
+        return json({ source: data.source, source_url: data.source_url, retrieved: data.retrieved, features: data.features });
+      } catch (error) {
+        return json({ error: error.message }, 502);
+      }
     }
     if (req.method === 'GET' && url.pathname === '/api/streets') {
       const data = JSON.parse(readFileSync('data/streets.json', 'utf8'));
