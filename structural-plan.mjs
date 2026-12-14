@@ -4,8 +4,8 @@
 // geoportal: service UrbanMasterPlans_Approved_03, layer 1.
 // The data is kept in data/structural_plan.json. If that file is missing or
 // broken, this module downloads it once from GeoMOLG and saves it.
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const FILE = fileURLToPath(new URL('./data/structural_plan.json', import.meta.url));
@@ -100,12 +100,36 @@ export async function structuralPlan() {
     console.warn('structural plan file is not usable (' + error.message + '), downloading it.');
   }
   if (!pending) {
-    pending = download()
-      .catch(error => {
-        console.warn('structural plan download failed:', error.message);
-        throw new Error('تعذّر تنزيل المخطط الهيكلي من GeoMOLG. تحقق من الاتصال بالإنترنت، أو شغّل python tools/fetch-structural-plan.py.');
-      })
-      .finally(() => { pending = null; });
+    pending = refresh().finally(() => { pending = null; });
   }
   return pending;
+}
+
+// Download the zones again, even when the file is there.
+// The command line entry and the Python wrapper call this, so there is one downloader.
+export async function refresh() {
+  try {
+    return await download();
+  } catch (error) {
+    console.warn('structural plan download failed:', error.message);
+    throw new Error('تعذّر تنزيل المخطط الهيكلي من GeoMOLG. تحقق من الاتصال بالإنترنت، أو شغّل python tools/fetch-structural-plan.py.');
+  }
+}
+
+// node structural-plan.mjs   (the Python wrapper runs this)
+if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+  refresh().then(async document => {
+    console.log('polygons for', COMMUNITY + ':', document.features.length);
+    console.log('saved', document.features.length, 'zones to', FILE);
+    console.log('size KB:', Math.round((await stat(FILE)).size / 1024));
+    const classes = new Map();
+    for (const zone of document.features) {
+      const name = zone.properties.land_use;
+      classes.set(name, (classes.get(name) || 0) + 1);
+    }
+    for (const [name, total] of [...classes].sort((a, b) => b[1] - a[1])) console.log(' ', total, name);
+  }).catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }
