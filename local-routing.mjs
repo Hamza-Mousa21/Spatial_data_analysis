@@ -13,6 +13,22 @@ const trafficLights = new Set((avoid.trafficLights ?? []).map(String));
 const NARROW_WEIGHT = 6;
 const LIGHT_WEIGHT = 1000;
 
+// Trucks use main streets. A minor road costs more per metre, so the route
+// leaves it when a wider road gives a similar distance. The class comes from
+// OpenStreetMap in data/corridor-graph.json; city edges have no class.
+const CLASS_WEIGHT = {
+  motorway: 1, trunk: 1, primary: 1,
+  motorway_link: 1.1, trunk_link: 1.1, primary_link: 1.1,
+  secondary: 1, secondary_link: 1.1,
+  tertiary: 2, tertiary_link: 2.1,
+  unclassified: 6,
+  residential: 7,
+  living_street: 8,
+  service: 10,
+  track: 20,
+};
+const classWeight = (cls) => CLASS_WEIGHT[cls] ?? 1;
+
 function distances(source, destination) {
   const length = new Map([[source, 0]]);
   const cost = new Map([[source, 0]]);
@@ -27,8 +43,9 @@ function distances(source, destination) {
     }
     if (current === destination) break;
     pending.delete(current);
-    for (const [to, edgeLength, shape] of edges[current] ?? []) {
-      const weight = edgeLength * (narrowEdges.has(current + '>' + to) ? NARROW_WEIGHT : 1) +
+    for (const [to, edgeLength, shape, cls] of edges[current] ?? []) {
+      const weight = edgeLength * classWeight(cls) *
+        (narrowEdges.has(current + '>' + to) ? NARROW_WEIGHT : 1) +
         (trafficLights.has(to) && to !== destination ? LIGHT_WEIGHT : 0);
       const nextCost = currentCost + weight;
       if (nextCost >= (cost.get(to) ?? Infinity)) continue;

@@ -22,11 +22,17 @@ const TILES = [
   [35.28, 32.21, 35.34, 32.27],
 ];
 
+// Paved public roads only. Farm tracks are left out, because a truck route that
+// runs over fields is not a road route. Tracks are kept only near the two
+// disposal gates, where the last part of the trip has no other road.
 const DRIVABLE = new Set([
   'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified',
-  'residential', 'living_street', 'service', 'track',
+  'residential', 'living_street', 'service',
   'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link',
 ]);
+const TRACK = 'track';
+const GATES = [[35.207831, 32.379858], [35.30566, 32.23814]];
+const GATE_RADIUS = 1500;
 
 const metres = (a, b) => {
   const rad = Math.PI / 180;
@@ -68,10 +74,17 @@ async function main() {
       if (ways.has(id)) continue;
       const tags = {};
       for (const [, key, value] of body.matchAll(/<tag k="([^"]+)" v="([^"]*)"/g)) tags[key] = value;
-      if (!DRIVABLE.has(tags.highway)) continue;
+      if (!DRIVABLE.has(tags.highway) && tags.highway !== TRACK) continue;
       const refs = [...body.matchAll(/<nd ref="(-?\d+)"\/>/g)].map(match => match[1]);
       if (refs.length < 2) continue;
-      ways.set(id, { refs, oneway: tags.oneway });
+      if (tags.highway === TRACK) {
+        const nearGate = refs.some((ref) => {
+          const at = nodes.get(ref);
+          return at && GATES.some((gate) => metres(at, gate) <= GATE_RADIUS);
+        });
+        if (!nearGate) continue;
+      }
+      ways.set(id, { refs, oneway: tags.oneway, highway: tags.highway });
     }
     console.log('tile', corners.join(','), '-> nodes', nodes.size, 'ways', ways.size);
   }
@@ -82,7 +95,7 @@ async function main() {
   const outNodes = {};
   const edges = {};
   let kept = 0;
-  for (const { refs, oneway } of ways.values()) {
+  for (const { refs, oneway, highway } of ways.values()) {
     const at = refs.map(id => nodes.get(id));
     if (!at.some(point => point && outside(point))) continue;
     kept += 1;
@@ -96,8 +109,10 @@ async function main() {
       const length = metres(a, b);
       const forward = oneway !== '-1';
       const backward = !['yes', 'true', '1'].includes(oneway);
-      if (forward) (edges[from] ??= []).push([to, length, [a, b]]);
-      if (backward) (edges[to] ??= []).push([from, length, [b, a]]);
+      // The fourth item is the road class. The router uses it to keep trucks on
+      // main streets and off farm tracks.
+      if (forward) (edges[from] ??= []).push([to, length, [a, b], highway]);
+      if (backward) (edges[to] ??= []).push([from, length, [b, a], highway]);
     }
   }
 
