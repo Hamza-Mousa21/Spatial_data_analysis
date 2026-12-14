@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
-const { nodes, edges } = JSON.parse(readFileSync(new URL('./data/drive-graph.json',import.meta.url)));
+import { graph } from './road-graph.mjs';
+const { nodes, edges } = graph;
 
 // Road edges to avoid: streets narrower than 4 metres, and entries to traffic
 // lights. They cost more, so a route uses them only when no other road exists.

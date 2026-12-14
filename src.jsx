@@ -514,7 +514,7 @@ function App(){
               <p>وصلات ضيقة {number(areaInfo.narrowStreets)} · إشارات مرور {number(areaInfo.trafficLights)}. يتجنّبها المسار إذا وجد طريقًا بديلًا.</p>
               <div className="fields"><label>وجهة التفريغ<select value={disposalTo} onChange={e=>setDisposalTo(e.target.value)}><option value="transfer">محطة الصيرفي</option><option value="landfill">مكب زهرة الفنجان</option></select></label></div>
               <button className="wide" disabled={areaBusy} onClick={showDisposal}>طريق التفريغ من المنطقة</button>
-              {disposalInfo&&<p>{number(disposalInfo.km)} كم · {number(disposalInfo.minutes)} دقيقة إلى {disposalInfo.destination}. آخر {number(disposalInfo.straightKm)} كم خط مستقيم خارج شبكة الطرق.</p>}
+              {disposalInfo&&<p>{number(disposalInfo.km)} كم · {number(disposalInfo.minutes)} دقيقة إلى {disposalInfo.destination}. كل المسار على الطرق، وينتهي عند أقرب نقطة من البوابة ({number(disposalInfo.gateMetres)} م).</p>}
               <div className="next">
                 <button className="wide" onClick={()=>setStartMode(m=>!m)}>{startMode?'إلغاء تحديد البداية':'حدد نقطة البداية على الخريطة'}</button>
                 {startMode&&<small>اضغط على الخريطة لتحديد نقطة البداية.</small>}
@@ -531,7 +531,7 @@ function App(){
           {layer!=='coverage' && (selected?.properties ? <div className="next"><h3>الموقع المحدد</h3><p>{number(selected.properties.bins??selected.properties.bins_here)} حاويات · {number(selected.properties.pop)} ساكنًا تقديريًا</p></div>:<p>اختار نقطة من الخريطة لعرض عدد الحاويات والسكان المقدّر خدمتهم.</p>)}</section>}
         {tab==='supervisor' && <section className="card"><h2>حالة الوقفات المسجّلة</h2><div className="metrics"><div><b>{number(done)}</b><small>تم الجمع</small></div><div><b>{number(blocked)}</b><small>تعذّر الوصول</small></div><div><b>{number(stops.features.length-done-blocked)}</b><small>قيد الانتظار</small></div></div>
           <ul className="supervisor">{Object.entries(status).map(([id,state])=>{const [t,w,r,s]=id.split('-').map(Number);return <li key={id}><button onClick={()=>{selectTruck(t,w,r);setSelected(s);}}>شاحنة {number(t)} · وقفة {number(s)} · {statusText[state]}</button></li>;})}</ul></section>}
-        {tab==='transfer' && <section className="card"><h2>من الصيرفي إلى زهرة الفنجان</h2><p>المواقع المبيّنة بإحداثيات منشورة تقريبية. مدخل الشاحنات قابل للتعديل من الخادم.</p><button className="primary wide" disabled={busy} onClick={()=>routeTo('landfill')}>احسب مسار الترحيل</button></section>}
+        {tab==='transfer' && <section className="card"><h2>من الصيرفي إلى زهرة الفنجان</h2><p>المواقع المبيّنة بإحداثيات منشورة تقريبية. مدخل الشاحنات قابل للتعديل من الخادم.</p><small>المسار على طرق المشروع حتى أقرب نقطة من بوابة المكب.</small><button className="primary wide" disabled={busy} onClick={()=>routeTo('landfill')}>احسب مسار الترحيل</button></section>}
         {verification&&<section className="card verification"><h2>فحص مسار الشاحنة {number(verification.truck)}</h2>
           {checkedTrip?.geometry&&<p className="verified-key">الخط الفيروزي يبيّن الوصلات المحسوبة على شبكة الطرق.</p>}
           <small>اتصال نقطة الانطلاق والوقفات باتجاه السير على شبكة المشروع. الفحص ما بيشمل طريق التفريغ أو القيود الميدانية للشاحنات.</small>

@@ -162,19 +162,30 @@ export function callTool(name, args = {}) {
   }
   throw new Error('الأداة غير موجودة.');
 }
+// Route between the city and a disposal place, on the project road graph.
+// The graph has the real roads to both places, so no straight line is used.
+// Set REGIONAL_ROUTER_URL to use an OSRM engine instead.
 export async function disposalRoute({ mode, from }) {
-  const base = process.env.REGIONAL_ROUTER_URL;
   if (!['transfer','landfill'].includes(mode)) throw new Error('اختار وجهة تفريغ.');
-  if (!base) throw new Error('مسار التفريغ يحتاج محرّك طرق إقليمي مهيأ.');
   const origin = mode === 'landfill' ? places.transfer.point : parsePoint(from);
-  const url = base.replace(/\/$/, '') + '/route/v1/' + encodeURIComponent(process.env.ROUTING_PROFILE || 'driving') + '/' + origin.join(',') + ';' + places[mode].point.join(',') + '?overview=full&geometries=geojson&alternatives=true&radiuses=150;150';
-  const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
-  if (!response.ok) throw new Error('تعذّر الاتصال بمحرّك الطرق.');
-  const result = await response.json();
-  if (!result.routes?.length) throw new Error('ما في مسار متاح بين النقطتين على الشبكة.');
-  return result.routes.sort((a,b) => a.distance - b.distance).map((r) => ({
-    km: r.distance / 1000, minutes: r.duration / 60, geometry: r.geometry
-  }));
+  const base = process.env.REGIONAL_ROUTER_URL;
+  if (base) {
+    const url = base.replace(/\/$/, '') + '/route/v1/' + encodeURIComponent(process.env.ROUTING_PROFILE || 'driving') + '/' + origin.join(',') + ';' + places[mode].point.join(',') + '?overview=full&geometries=geojson&alternatives=true&radiuses=150;150';
+    const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    if (!response.ok) throw new Error('تعذّر الاتصال بمحرّك الطرق.');
+    const result = await response.json();
+    if (!result.routes?.length) throw new Error('ما في مسار متاح بين النقطتين على الشبكة.');
+    return result.routes.sort((a,b) => a.distance - b.distance).map((r) => ({
+      km: r.distance / 1000, minutes: r.duration / 60, geometry: r.geometry
+    }));
+  }
+  const route = shortestPathBetweenPoints(origin[0], origin[1], places[mode].point[0], places[mode].point[1]);
+  return [{
+    km: Number(route.km.toFixed(2)),
+    minutes: route.minutes,
+    gateMetres: route.endMetres,
+    geometry: route.geometry,
+  }];
 }
 
 export function verifyTruckRoute({truck,wave,trip,includeGeometry=false}) {

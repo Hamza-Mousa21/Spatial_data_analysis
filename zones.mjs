@@ -2,6 +2,7 @@
 // assigned to an area and not to single containers.
 import { loadLayer } from './plan-data.mjs';
 import { roadDistances, shortestRoad } from './local-routing.mjs';
+import { graph } from './road-graph.mjs';
 import { readFileSync } from 'node:fs';
 let _streets = null;
 function streets() {
@@ -9,7 +10,6 @@ function streets() {
   return _streets;
 }
 
-const graph = loadLayer('drive-graph');
 const depotNode = String(loadLayer('depot').features[0].properties.node);
 const point = (node) => graph.nodes[String(node)];
 
@@ -506,38 +506,32 @@ const nearestNode = (point) => {
   return { id: best, metres: bestDistance };
 };
 
-// Road from the last stop of an area to a disposal place. The project network
-// stops before the place, so the last part is a straight line.
+// Road from the last stop of an area to a disposal place. The whole route runs
+// on roads, including the roads outside the city in data/corridor-graph.json.
+// The route ends at the road node nearest the entrance; gateMetres is the short
+// walk or drive from that node to the gate.
 export function areaDisposal(value, destination) {
   if (!destination?.point) throw new Error('حدد وجهة التفريغ.');
   const area = findArea(value);
   const cached = routeCache.get(area.id);
   const lastNode = cached?.lastNode ?? [...orderStops(area.nodes)].pop();
   const target = nearestNode(destination.point);
-  const pieces = [];
-  let km = 0;
-  let narrowStreets = 0;
-  let trafficLights = 0;
+  let segment;
   try {
-    const segment = shortestRoad(lastNode, target.id);
-    km += segment.km;
-    narrowStreets += segment.narrowStreets ?? 0;
-    trafficLights += segment.trafficLights ?? 0;
-    pieces.push(segment.geometry.coordinates);
-  } catch { /* no road to the last network node */ }
-  const straightKm = distance(point(target.id), destination.point) / 1000;
-  pieces.push([point(target.id), destination.point]);
-  km += straightKm;
+    segment = shortestRoad(lastNode, target.id);
+  } catch {
+    throw new Error('ما في طريق متصل من هذه المنطقة إلى ' + destination.name + ' على شبكة الطرق.');
+  }
   return {
     area: area.id,
     name: area.name,
     destination: destination.name,
-    km: Number(km.toFixed(2)),
-    straightKm: Number(straightKm.toFixed(2)),
-    minutes: Math.ceil(km * model.minutesPerKm),
-    narrowStreets,
-    trafficLights,
-    geometry: { type: 'MultiLineString', coordinates: pieces },
+    km: Number(segment.km.toFixed(2)),
+    minutes: Math.ceil(segment.km * model.minutesPerKm),
+    narrowStreets: segment.narrowStreets ?? 0,
+    trafficLights: segment.trafficLights ?? 0,
+    gateMetres: Math.round(target.metres),
+    geometry: segment.geometry,
   };
 }
 
