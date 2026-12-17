@@ -4,3 +4,5 @@ runtime/
 .cloud-attachments/
 *.log
 *.png
+cache/
+tools/explore_osm.py

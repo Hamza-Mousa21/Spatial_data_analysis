@@ -14,8 +14,6 @@ from scipy.spatial import cKDTree
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 GPKG_PATH = PROJECT_DIR / "nablus.gpkg"
 
-TRANSFER_GPKG_PATH = PROJECT_DIR / "nablus_transfer_routes.gpkg"
-
 ROAD_GRAPH_PATH = PROJECT_DIR / "nablus_drive_transfer.graphml"
 DEPOT_NODE = "5352785583"
 
@@ -70,19 +68,10 @@ def get_container_summary():
     }
 
 
-def _route_package(mode):
-    if mode == "transfer":
-        return TRANSFER_GPKG_PATH
-    if mode == "collection":
-        return GPKG_PATH
-    raise ValueError("Route mode must be transfer or collection.")
+def get_route_summary():
+    conn = sqlite3.connect(GPKG_PATH)
 
-
-def get_route_summary(mode="transfer"):
-    source = _route_package(mode)
-    with sqlite3.connect(source) as conn:
-
-        summary = conn.execute("""
+    summary = conn.execute("""
         SELECT
             COUNT(*),
             COUNT(DISTINCT truck),
@@ -93,8 +82,9 @@ def get_route_summary(mode="transfer"):
         FROM collection_routes
     """).fetchone()
 
+    conn.close()
+
     return {
-        "mode": mode,
         "total_trips": summary[0],
         "total_trucks": summary[1],
         "total_distance_km": round(summary[2], 2),
@@ -104,32 +94,21 @@ def get_route_summary(mode="transfer"):
     }
 
 
-def get_truck_routes(truck_id, mode="transfer"):
+def get_truck_routes(truck_id):
     """Return trip information and route geometries for one truck."""
-    source = _route_package(mode)
-    with sqlite3.connect(source) as conn:
+    conn = sqlite3.connect(GPKG_PATH)
 
-        rows = conn.execute("""
+    rows = conn.execute("""
         SELECT truck, wave, trip, stops, km, minutes
         FROM collection_routes
         WHERE CAST(truck AS TEXT) = ?
         ORDER BY wave, trip
     """, (str(truck_id),)).fetchall()
 
-        stop_rows = conn.execute("""
-            SELECT wave, trip, seq, node, bins, kg
-            FROM route_stops
-            WHERE CAST(truck AS TEXT) = ?
-            ORDER BY wave, trip, seq
-        """, (str(truck_id),)).fetchall()
-    stops_by_trip = {}
-    for wave, trip, seq, node, bins, kg in stop_rows:
-        stops_by_trip.setdefault((wave, trip), []).append(
-            {"seq": seq, "node": node, "bins": bins, "kg": kg}
-        )
+    conn.close()
 
     routes = gpd.read_file(
-        source,
+        GPKG_PATH,
         layer="collection_routes"
     )
 
@@ -139,7 +118,6 @@ def get_truck_routes(truck_id, mode="transfer"):
 
     return {
         "truck": truck_id,
-        "mode": mode,
         "total_trips": len(rows),
         "total_distance_km": round(
             sum(float(row[4] or 0) for row in rows), 2
@@ -153,14 +131,13 @@ def get_truck_routes(truck_id, mode="transfer"):
                 "trip": row[2],
                 "stops": row[3],
                 "distance_km": row[4],
-                "duration_minutes": row[5],
-                "ordered_stops": stops_by_trip.get((row[1], row[2]), [])
+                "duration_minutes": row[5]
             }
             for row in rows
         ],
         "map_geojson": _map_geojson(
             routes,
-            ["truck", "wave", "trip", "stops", "km", "minutes", "start", "unload", "end"]
+            ["truck", "wave", "trip", "stops", "km", "minutes"]
         )
     }
 
@@ -169,7 +146,7 @@ def get_layer_info(layer_name: str):
     conn = sqlite3.connect(GPKG_PATH)
 
     available_layers = conn.execute("""
-        SELECT table_name FROM gpkg_contents WHERE table_name <> 'zahrat_al_finjan'
+        SELECT table_name FROM gpkg_contents
     """).fetchall()
 
     layer_names = [row[0] for row in available_layers]
@@ -656,8 +633,20 @@ def find_shortest_route(
         }
 
     try:
-        distance_m, path = nx.single_source_dijkstra(
-            graph, start_node, end_node, weight="length"
+        path = nx.shortest_path(
+            graph,
+            source=start_node,
+            target=end_node,
+            weight="length",
+            method="dijkstra"
+        )
+
+        distance_m = nx.shortest_path_length(
+            graph,
+            source=start_node,
+            target=end_node,
+            weight="length",
+            method="dijkstra"
         )
 
     except nx.NetworkXNoPath:
@@ -717,118 +706,6 @@ def find_shortest_route(
                 "coordinates": coordinates
             }
         }
-    }
-
-
-@lru_cache(maxsize=1)
-def transfer_access_nodes(depot):
-    graph = load_road_graph()
-    connected = (nx.descendants(graph, depot) & nx.ancestors(graph, depot)) | {depot}
-    node_ids, road_index = load_road_nodes_index()
-    retained = [i for i, node in enumerate(node_ids) if node in connected]
-    return connected, [node_ids[i] for i in retained], cKDTree(road_index.data[retained])
-
-
-def resolve_stop_node(node, depot):
-    connected, node_ids, access_index = transfer_access_nodes(depot)
-    if node in connected:
-        return node, 0
-    graph = load_road_graph()
-    if node not in graph:
-        return node, None
-    coordinates = graph.nodes[node]
-    point = gpd.GeoSeries(
-        [Point(float(coordinates["x"]), float(coordinates["y"]))], crs="EPSG:4326"
-    ).to_crs("EPSG:32636").iloc[0]
-    distance, index = access_index.query([point.x, point.y])
-    # Only suggest nearby road access. The marker remains a field-check candidate.
-    if distance > 100:
-        return node, None
-    return node_ids[index], round(float(distance), 1)
-
-
-@lru_cache(maxsize=96)
-def directed_distances(node):
-    graph = load_road_graph()
-    return nx.single_source_dijkstra_path_length(graph, node, weight="length") if node in graph else {}
-
-
-def improve_stop_order(stops, depot, station):
-    def cost(order):
-        nodes = [depot, *(stop["node"] for stop in order), station]
-        return sum(directed_distances(a).get(b, float("inf")) for a, b in zip(nodes, nodes[1:]))
-
-    baseline = cost(stops)
-    if baseline == float("inf"):
-        return stops, None, None
-    best_order, best_distance = stops, baseline
-    # Evaluate the full directed cost because reversing changes every leg in the segment.
-    while True:
-        candidate_order, candidate_distance = best_order, best_distance
-        for i in range(len(best_order)):
-            for j in range(i + 1, len(best_order)):
-                order = best_order[:i] + best_order[i:j + 1][::-1] + best_order[j + 1:]
-                distance = cost(order)
-                if distance + 0.01 < candidate_distance:
-                    candidate_order, candidate_distance = order, distance
-        if candidate_distance == best_distance:
-            return best_order, baseline, best_distance
-        best_order, best_distance = candidate_order, candidate_distance
-
-
-@lru_cache(maxsize=128)
-def calculate_transfer_trip(truck, wave, trip, include_next=True):
-    with sqlite3.connect(TRANSFER_GPKG_PATH) as conn:
-        stops = conn.execute("""
-            SELECT seq, node FROM route_stops
-            WHERE truck = ? AND wave = ? AND trip = ?
-            ORDER BY seq
-        """, (truck, wave, trip)).fetchall()
-        station = conn.execute("SELECT node FROM transfer_station").fetchone()
-        depot = conn.execute("SELECT node FROM depot").fetchone()
-        next_stop = conn.execute("""
-            SELECT wave, trip, node FROM route_stops
-            WHERE truck = ? AND (wave > ? OR (wave = ? AND trip > ?))
-            ORDER BY wave, trip, seq LIMIT 1
-        """, (truck, wave, wave, trip)).fetchone()
-    if not stops or not station or not depot:
-        return {"error": "بيانات الوقفات أو البلدية أو محطة الصيرفي غير متوفرة."}
-
-    depot, station = depot[0], station[0]
-    original_order = []
-    graph = load_road_graph()
-    for sequence, original in stops:
-        node, offset = resolve_stop_node(original, depot)
-        location = graph.nodes.get(node)
-        original_order.append({
-            "seq": sequence, "original_node": original, "node": node, "offset": offset,
-            "point": [float(location["y"]), float(location["x"])] if location else None,
-        })
-    order, baseline, distance = improve_stop_order(original_order, depot, station)
-    outbound_points = [("البلدية", depot)]
-    outbound_points.extend(
-        (f"وقفة {position} (الأصلية {stop['seq']})", stop["node"])
-        for position, stop in enumerate(order, 1)
-    )
-    outbound_points.append(("الصيرفي", station))
-
-    def leg(start, end):
-        route = find_shortest_route(end[1], start[1])
-        return {"from": start[0], "to": end[0], **route}
-
-    next_leg = None
-    if next_stop and include_next:
-        next_wave, next_trip, _ = next_stop
-        next_order = calculate_transfer_trip(truck, next_wave, next_trip, False).get("stops", [])
-        if next_order:
-            next_leg = leg(outbound_points[-1], (
-                f"أول وقفة في الموجة {next_wave}، الرحلة {next_trip}", next_order[0]["node"]
-            ))
-
-    return {
-        "outbound": [leg(start, end) for start, end in zip(outbound_points, outbound_points[1:])],
-        "return": leg(outbound_points[-1], outbound_points[0]),
-        "next": next_leg, "stops": order, "baseline_m": baseline, "optimized_m": distance,
     }
 
 

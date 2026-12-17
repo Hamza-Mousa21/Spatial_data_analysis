@@ -1,8 +1,6 @@
 
 import asyncio
 import json
-import os
-import re
 import sys
 import html
 from pathlib import Path
@@ -17,10 +15,6 @@ from folium.plugins import Fullscreen, MarkerCluster
 from mcp import Client, StdioServerParameters
 from pyproj import Transformer
 from streamlit_folium import st_folium
-from gis_tools import calculate_transfer_trip, get_truck_routes, resolve_stop_node, DEPOT_NODE
-from operations_ui import MUNICIPAL_TZ, render_dispatch, render_driver, render_field_checks
-from operations import daily_status
-from datetime import datetime
 
 
 # =========================================================
@@ -33,8 +27,8 @@ SERVER_PATH = PROJECT_DIR / "ai_assistant" / "mcp_server.py"
 GPKG_PATH = PROJECT_DIR / "nablus.gpkg"
 TRANSFER_GPKG_PATH = PROJECT_DIR / "nablus_transfer_routes.gpkg"
 
-MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:4b")
-OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
+MODEL = "qwen3:4b"
+OLLAMA_URL = "http://localhost:11434/api/chat"
 
 BASE_LAYERS = [
     "bin_sites",
@@ -50,12 +44,12 @@ BASE_LAYERS = [
     "proposed_bins",
     "route_stops",
     "sairafi_station",
+    "zahrat_al_finjan",
 ]
 
 TRANSFER_LAYERS = [
     "collection_routes",
     "transfer_station",
-    "route_stops",
 ]
 
 LAYER_NAMES = {
@@ -72,6 +66,7 @@ LAYER_NAMES = {
     "proposed_bins": "مواقع الحاويات المقترحة",
     "route_stops": "نقاط توقف الشاحنات",
     "sairafi_station": "محطة الصيرفي",
+    "zahrat_al_finjan": "مكب زهرة الفنجان",
     "collection_routes_transfer": "مسارات النقل الإضافية",
     "transfer_station": "محطة الصيرفي - النقل",
 }
@@ -91,6 +86,7 @@ LAYER_COLORS = {
     "proposed_bins": "#ef4444",
     "route_stops": "#0ea5e9",
     "sairafi_station": "#14b8a6",
+    "zahrat_al_finjan": "#dc2626",
     "transfer_station": "#a855f7",
 }
 
@@ -137,6 +133,12 @@ POINT_STYLES = {
         "cluster": False,
         "symbol": "♻",
     },
+    "zahrat_al_finjan": {
+        "color": "#dc2626",
+        "radius": 9,
+        "cluster": False,
+        "symbol": "♻",
+    },
     "transfer_station": {
         "color": "#a855f7",
         "radius": 9,
@@ -151,6 +153,7 @@ DEFAULT_VISIBILITY = {
     "bin_sites": False,
     "collection_routes": False,
     "sairafi_station": False,
+    "zahrat_al_finjan": False,
     "transfer_station": False,
     "containers": False,
     "proposed_bins": False,
@@ -306,8 +309,6 @@ def ask_model(messages, tools):
             "messages": messages,
             "tools": tools,
             "stream": False,
-            "think": False,
-            "options": {"num_predict": 160},
         },
         timeout=180,
     )
@@ -372,69 +373,7 @@ def get_map_result(tool_name, result_text):
     return None
 
 
-def compact_tool_result(result_text):
-    """Keep route geometry on the map and send only its attributes to Ollama."""
-    try:
-        payload = json.loads(result_text)
-    except (TypeError, ValueError):
-        return result_text
-    if not isinstance(payload, dict):
-        return result_text
-    return json.dumps({
-        key: value for key, value in payload.items()
-        if key not in {"geojson", "map_geojson", "path"}
-    }, ensure_ascii=False)
-
-
-def answer_truck_lookup(question, mode):
-    """Answer explicit truck-route lookups immediately from the GIS data."""
-    normalized = question.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"))
-    truck = re.search(r"(?:الشاحنة|شاحنة)\s*(?:رقم\s*)?(\d{1,4})", normalized)
-    if not truck or not re.search(r"مسار|رحل|جول|وقف|تأك|تفقد", normalized):
-        return None
-    if re.search(r"(?:الموجة|موجة|الرحلة|رحلة)\s*\d", normalized):
-        return None
-    number = int(truck.group(1))
-    if "الصيرفي" in normalized:
-        mode = "transfer"
-    published = get_truck_routes(number, mode)
-    if not published["routes"]:
-        return f"ما في رحلات للشاحنة {number} ضمن الخطة المختارة.", None
-    labels = [f"للشاحنة {number} **{published['total_trips']} رحلة** ضمن الخطة المختارة."]
-    features = []
-    for trip in published["routes"]:
-        title = f"الموجة {trip['wave']}، الرحلة {trip['trip']}"
-        if mode != "transfer":
-            labels.append(f"- {title} · {trip['stops']} وقفة · {trip['distance_km']:.2f} كم حسب الخطة المنشورة.")
-            continue
-        result = calculate_transfer_trip(number, trip["wave"], trip["trip"], False)
-        legs = result.get("outbound", [])
-        if not legs or any("error" in leg for leg in [*legs, result["return"]]):
-            labels.append(f"- {title} · في وصلة متعذّرة بالحساب.")
-            continue
-        outbound = sum(leg["distance_m"] for leg in legs) / 1000
-        back = result["return"]["distance_m"] / 1000
-        labels.append(f"- {title} · {trip['stops']} وقفة · {outbound:.2f} كم للصيرفي و{back:.2f} كم رجعة للبلدية.")
-        for direction, segments in (("الروحة", legs), ("الرجعة", [result["return"]])):
-            features.append({
-                "type": "Feature", "properties": {"direction": direction, "trip": title},
-                "geometry": {"type": "MultiLineString", "coordinates": [
-                    leg["geojson"]["geometry"]["coordinates"] for leg in segments
-                    if leg["distance_m"] > 0
-                ]},
-            })
-    data = {"type": "FeatureCollection", "features": features} if mode == "transfer" else published["map_geojson"]
-    mapped = {"tool": "get_truck_routes", "kind": "features", "title": f"رحلات الشاحنة {number}",
-              "geojson": data, "details": {}} if data["features"] else None
-    return "\n".join(labels), mapped
-
-
-async def run_assistant(chat_history, question, route_mode="transfer"):
-    lookup = answer_truck_lookup(question, route_mode)
-    if lookup is not None:
-        content, mapped = lookup
-        history = chat_history + [{"role": "user", "content": question}]
-        return content, history, None, mapped
+async def run_assistant(chat_history, question):
 
     server = StdioServerParameters(
         command=sys.executable,
@@ -463,14 +402,9 @@ async def run_assistant(chat_history, question, route_mode="transfer"):
         messages = [
             {
                 "role": "system",
-                "content": SYSTEM_PROMPT + f"\nCurrent route mode is {route_mode}. Pass this mode explicitly to route tools unless the user requests the other plan.",
+                "content": SYSTEM_PROMPT,
             }
-        ] + [
-            {"role": item["role"], "content": item["content"][:1600]}
-            for item in chat_history
-            if item["role"] in {"user", "assistant"} and isinstance(item.get("content"), str)
-            and item["content"].strip()
-        ][-6:]
+        ] + chat_history
 
         messages.append({
             "role": "user",
@@ -480,18 +414,14 @@ async def run_assistant(chat_history, question, route_mode="transfer"):
         for _ in range(5):
 
             answer = ask_model(messages, tools)
-            answer.pop("thinking", None)
             messages.append(answer)
 
             tool_calls = answer.get("tool_calls", [])
 
             if not tool_calls:
-                content = (answer.get("content") or "").strip()
-                if not content:
-                    content = "Ollama رجّع ردًا فارغًا. إذا بدك مسار شاحنة، جرّب «ورّجيني مسار الشاحنة ٧»."
                 return (
-                    content,
-                    chat_history + [{"role": "user", "content": question}],
+                    answer.get("content", ""),
+                    messages[1:],
                     route_result,
                     map_result,
                 )
@@ -529,12 +459,12 @@ async def run_assistant(chat_history, question, route_mode="transfer"):
                 messages.append({
                     "role": "tool",
                     "tool_name": name,
-                    "content": compact_tool_result(result_text),
+                    "content": result_text,
                 })
 
         return (
             "وصلنا للحد الأقصى من استدعاءات الأدوات.",
-            chat_history + [{"role": "user", "content": question}],
+            messages[1:],
             route_result,
             map_result,
         )
@@ -574,8 +504,7 @@ def load_all_layers():
                 key = (
                     "collection_routes_transfer"
                     if layer_name == "collection_routes"
-                    else "route_stops_transfer" if layer_name == "route_stops"
-                    else layer_name
+                    else "transfer_station"
                 )
 
                 layers[key] = frame
@@ -602,9 +531,15 @@ def get_project_stats():
         layer="buildings_pop",
     )
 
+    routes = gpd.read_file(
+        GPKG_PATH,
+        layer="collection_routes",
+    )
+
     return {
         "containers": len(containers),
         "buildings": len(buildings),
+        "routes": len(routes),
         "population": (
             float(buildings["pop"].fillna(0).sum())
             if "pop" in buildings.columns else 0
@@ -630,8 +565,8 @@ def prepare_layer_geojson(
 
     actual_layer_name = layer_name
 
-    if layer_name.endswith("_transfer"):
-        actual_layer_name = layer_name.removesuffix("_transfer")
+    if layer_name == "collection_routes_transfer":
+        actual_layer_name = "collection_routes"
 
     frame = gpd.read_file(
         source_path,
@@ -672,7 +607,6 @@ def get_layer_source(name):
 
     if name in [
         "collection_routes_transfer",
-        "route_stops_transfer",
         "transfer_station",
     ]:
         return TRANSFER_GPKG_PATH
@@ -807,6 +741,7 @@ def add_point_feature(
     important_layers = {
         "depot",
         "sairafi_station",
+        "zahrat_al_finjan",
         "transfer_station",
     }
 
@@ -1289,7 +1224,7 @@ def add_route_to_map(map_object, route, layers):
         return
 
     route_group = folium.FeatureGroup(
-        name="مسار التوجيه المحسوب",
+        name="مسار أقصر طريق - AI",
         show=True,
     )
 
@@ -1369,7 +1304,7 @@ def add_route_to_map(map_object, route, layers):
                 ).add_to(route_group)
 
     route_group.add_to(map_object)
-    map_object.fit_bounds(route_group.get_bounds())
+    map_object.fit_bounds(route_points)
 
 
 # =========================================================
@@ -1499,7 +1434,6 @@ def add_truck_route_to_map(
     selected_route,
     layers,
     route_mode,
-    continue_after_unload=False,
 ):
 
     if selected_route is None or selected_route.empty:
@@ -1526,10 +1460,11 @@ def add_truck_route_to_map(
         ]
 
     elif geometry.geom_type == "MultiLineString":
-        route_points = [
-            [[lat, lon] for lon, lat in line.coords]
-            for line in geometry.geoms
-        ]
+        route_points = []
+
+        for line in geometry.geoms:
+            for lon, lat in line.coords:
+                route_points.append([lat, lon])
 
     else:
         return
@@ -1574,63 +1509,50 @@ def add_truck_route_to_map(
         show=True,
     )
 
-    if route_mode == "transfer":
-        trip_paths = calculate_transfer_trip(int(truck), int(wave), int(trip))
-        route_group.layer_name = "الروحة: البلدية ← الوقفات ← الصيرفي"
-        after_unload = trip_paths.get("next") if continue_after_unload else trip_paths.get("return")
-        return_group = folium.FeatureGroup(
-            name="من الصيرفي إلى الجولة التالية" if continue_after_unload else "الرجعة: الصيرفي إلى البلدية",
-            show=True,
-        )
-        for group, color, dash, segments in (
-            (route_group, "#087f76", None, trip_paths.get("outbound", [])),
-            (return_group, "#6941b1", "8 8", [after_unload or {}]),
-        ):
-            for segment in segments:
-                feature = segment.get("geojson")
-                if not feature or segment["distance_m"] == 0:
-                    continue
-                coordinates = feature["geometry"]["coordinates"]
-                folium.PolyLine(
-                    [[lat, lon] for lon, lat in coordinates], color=color,
-                    weight=6 if dash else 8, dash_array=dash,
-                    tooltip=f"{segment['from']} → {segment['to']} · {segment['distance_m']:,.0f} م",
-                ).add_to(group)
-        return_group.add_to(map_object)
-    else:
-        folium.PolyLine(route_points, color=line_color, weight=7, popup=popup).add_to(route_group)
-
-    stop_layer = layers.get("route_stops_transfer" if route_mode == "transfer" else "route_stops")
-    if route_mode == "transfer":
-        for position, stop in enumerate(trip_paths.get("stops", []), 1):
-            if stop["point"] is None:
-                continue
-            offset_label = f' · وصول مقترح يبعد {stop["offset"]} م' if stop["offset"] else ""
-            color = "#a65116" if stop["offset"] else "#173e51"
-            folium.Marker(
-                stop["point"],
-                tooltip=f'وقفة {position} · ترتيبها السابق {stop["seq"]}{offset_label}',
-                icon=folium.DivIcon(html=f'<div style="background:{color};color:white;border-radius:50%;width:23px;text-align:center">{position}</div>'),
-            ).add_to(route_group)
-    elif stop_layer is not None:
-        current = stop_layer[
-            (stop_layer["truck"] == truck)
-            & (stop_layer["wave"] == wave)
-            & (stop_layer["trip"] == trip)
-        ].sort_values("seq").to_crs("EPSG:4326")
-        for stop in current.itertuples():
-            folium.Marker(
-                [stop.geometry.y, stop.geometry.x],
-                tooltip=f"وقفة {stop.seq} · {stop.bins} حاوية",
-                icon=folium.DivIcon(html=f'<div style="background:#173e51;color:white;border-radius:50%;width:23px;text-align:center">{int(stop.seq)}</div>'),
-            ).add_to(route_group)
+    folium.PolyLine(
+        route_points,
+        color=line_color,
+        weight=7,
+        opacity=0.95,
+        tooltip=(
+            f"Truck {truck} | Wave {wave} | "
+            f"Trip {trip} | {route.get('km', '')} km"
+        ),
+        popup=popup,
+    ).add_to(route_group)
 
     route_group.add_to(map_object)
 
     if route_mode == "transfer":
 
-        add_location_marker(map_object, layers, "Nablus Municipality", "الانطلاق والرجوع", route_mode)
-        add_location_marker(map_object, layers, "Al-Sairafi", "محطة التفريغ", route_mode)
+        start_name = route.get("start", "")
+        unload_name = route.get("unload", "")
+        end_name = route.get("end", "")
+
+        add_location_marker(
+            map_object,
+            layers,
+            start_name,
+            "بداية الرحلة",
+            route_mode,
+        )
+
+        if unload_name:
+            add_location_marker(
+                map_object,
+                layers,
+                unload_name,
+                "محطة التفريغ",
+                route_mode,
+            )
+
+        add_location_marker(
+            map_object,
+            layers,
+            end_name,
+            "نهاية الرحلة",
+            route_mode,
+        )
 
     else:
 
@@ -1642,13 +1564,7 @@ def add_truck_route_to_map(
             route_mode,
         )
 
-    groups = [route_group, return_group] if route_mode == "transfer" else [route_group]
-    corners = [
-        point for group in groups for point in group.get_bounds()
-        if all(value is not None for value in point)
-    ]
-    if corners:
-        map_object.fit_bounds(corners)
+    map_object.fit_bounds(route_points)
 
 
 # =========================================================
@@ -1781,7 +1697,6 @@ def build_map(
     selected_building=None,
     truck_route=None,
     truck_route_mode="collection",
-    continue_after_unload=False,
 ):
 
     boundary = layers.get("boundary")
@@ -1837,10 +1752,6 @@ def build_map(
     )
 
     for name in selected_layers:
-        if name == "route_stops" and truck_route_mode == "transfer":
-            name = "route_stops_transfer"
-        if truck_route is not None and name in {"route_stops", "route_stops_transfer"}:
-            continue
 
         # لا نعرض جميع الرحلات إذا كان المستخدم اختار رحلة محددة.
         if truck_route is not None and name == route_layer_to_hide:
@@ -1886,7 +1797,6 @@ def build_map(
             truck_route,
             layers,
             truck_route_mode,
-            continue_after_unload,
         )
 
     if selected_building is not None:
@@ -2005,13 +1915,9 @@ m2.metric(
     f"{stats['containers']:,}",
 )
 
-default_routes = layers.get("collection_routes_transfer")
-if default_routes is None:
-    default_routes = layers.get("collection_routes")
-
 m3.metric(
-    "رحلات الخطة الافتراضية",
-    f"{len(default_routes):,}" if default_routes is not None else "—",
+    "مسارات الجمع",
+    f"{stats['routes']:,}",
 )
 
 m4.metric(
@@ -2147,26 +2053,6 @@ st.markdown(
 st.subheader("🚛 إدارة الشاحنات والرحلات")
 
 truck_route_frame = None
-driver_route = None
-selected_operation = None
-service_date = st.date_input("تاريخ وردية الجمع", value=datetime.now(MUNICIPAL_TZ).date()).isoformat()
-transfer_routes = layers.get("collection_routes_transfer")
-if transfer_routes is not None and not transfer_routes.empty:
-    render_dispatch(service_date, transfer_routes)
-    access_candidates = []
-    transfer_stops = layers.get("route_stops_transfer")
-    if transfer_stops is not None:
-        for original in transfer_stops["node"].dropna().astype(str).unique():
-            target, offset = resolve_stop_node(original, DEPOT_NODE)
-            if offset:
-                access_candidates.append({"original_node": original, "node": target, "offset": offset})
-    station_geometry = layers.get("transfer_station")
-    station_label = "مدخل الصيرفي"
-    if station_geometry is not None and not station_geometry.empty:
-        point = station_geometry.to_crs(4326).geometry.iloc[0]
-        station_label += f" · {point.y:.5f}, {point.x:.5f}"
-    render_field_checks(station_label, access_candidates)
-continue_after_unload = False
 truck_route_mode = "collection"
 
 # اختيار نوع المسارات
@@ -2176,7 +2062,6 @@ route_mode_label = st.radio(
         "جمع النفايات",
         "نقل النفايات إلى محطة الصيرفي",
     ],
-    index=1 if "collection_routes_transfer" in layers else 0,
     horizontal=True,
     key="truck_route_mode",
 )
@@ -2375,53 +2260,47 @@ if routes_frame is not None and not routes_frame.empty:
                     # ---------------------------------
 
                     if truck_route_mode == "transfer":
-                        calculated = calculate_transfer_trip(
-                            int(selected_truck), int(selected_wave), int(selected_trip)
+
+                        st.markdown("**خط سير الرحلة**")
+
+                        start_name = selected_row.get(
+                            "start",
+                            "غير محدد",
                         )
-                        st.caption("حساب مستقل من البلدية، مع تحسين ترتيب الوقفات حسب اتجاه السير. المسافة والمدة أعلاه من الخطة المنشورة قبل إعادة الحساب.")
-                        if "error" in calculated:
-                            st.error(calculated["error"])
-                        else:
-                            operation_key = (int(selected_truck), int(selected_wave), int(selected_trip))
-                            selected_operation = (operation_key, calculated)
-                            driver_route = render_driver(operation_key, calculated, service_date)
-                            outbound = calculated["outbound"]
-                            if calculated["next"]:
-                                continue_after_unload = st.checkbox(
-                                    "تابع من الصيرفي إلى أول وقفة بالجولة التالية",
-                                    key=f"continue_{selected_truck}_{selected_wave}_{selected_trip}",
-                                )
-                            return_leg = calculated["next"] if continue_after_unload else calculated["return"]
-                            out_col, dump_col, back_col = st.columns(3)
-                            def formatted_distance(legs):
-                                if any("error" in leg for leg in legs):
-                                    return "مسار غير متصل"
-                                return f"{sum(leg['distance_m'] for leg in legs)/1000:,.2f} كم"
-                            out_col.metric("الروحة عبر الوقفات", formatted_distance(outbound))
-                            dump_col.metric("آخر وقفة إلى الصيرفي", formatted_distance(outbound[-1:]))
-                            back_col.metric(
-                                "إلى الجولة التالية" if continue_after_unload else "الرجعة إلى البلدية",
-                                formatted_distance([return_leg]),
-                            )
-                            if calculated["baseline_m"] is not None:
-                                before = calculated["baseline_m"] / 1000
-                                after = calculated["optimized_m"] / 1000
-                                st.caption(f"نفس الوقفات حتى الصيرفي · قبل {before:.2f} كم · بعد {after:.2f} كم · التوفير {before-after:.2f} كم")
-                            snapped = [stop for stop in calculated["stops"] if stop["offset"]]
-                            if snapped:
-                                details = "، ".join(
-                                    f'الوقفة الأصلية {s["seq"]}: {s["offset"]} م' for s in snapped
-                                )
-                                st.warning("نقاط وصول مقترحة بحاجة لتأكيد ميداني. " + details)
-                            if any("error" in segment for segment in [*outbound, return_leg]):
-                                st.warning("في وصلات تعذّر حسابها على الشبكة. التفاصيل بالجدول.")
-                            with st.expander("تدقيق أقصر طريق بين الوقفات"):
-                                st.dataframe([
-                                    {"من": leg["from"], "إلى": leg["to"],
-                                     "المسافة بالمتر": leg.get("distance_m"),
-                                     "الحالة": "متصل" if "error" not in leg else "تعذّر الاتصال"}
-                                    for leg in [*outbound, return_leg]
-                                ], hide_index=True)
+
+                        unload_name = selected_row.get(
+                            "unload",
+                            "غير محدد",
+                        )
+
+                        end_name = selected_row.get(
+                            "end",
+                            "غير محدد",
+                        )
+
+                        p1, p2, p3 = st.columns(3)
+
+                        p1.info(
+                            f"**نقطة البداية**\n\n{start_name}"
+                        )
+
+                        p2.info(
+                            f"**محطة التفريغ**\n\n{unload_name}"
+                        )
+
+                        p3.info(
+                            f"**نقطة النهاية**\n\n{end_name}"
+                        )
+
+                        unload_minutes = selected_row.get(
+                            "unload_min",
+                            0,
+                        )
+
+                        st.caption(
+                            f"وقت التفريغ في المحطة: "
+                            f"{unload_minutes} دقيقة"
+                        )
 
                     else:
 
@@ -2525,9 +2404,7 @@ with map_column:
 
     st.subheader("خريطة نابلس وإدارة النفايات")
 
-    shortcut = st.session_state.get("operation_shortcut")
-    shortcut_route = shortcut[1] if shortcut and selected_operation and shortcut[0] == selected_operation[0] else None
-    route = driver_route or shortcut_route or st.session_state.route_result
+    route = st.session_state.route_result
     map_result = st.session_state.map_result
 
     if route:
@@ -2540,7 +2417,7 @@ with map_column:
         if route_distance is not None:
 
             st.success(
-                f"المسار المحسوب: "
+                f"المسار المحسوب بواسطة AI: "
                 f"{route_distance} كم"
             )
 
@@ -2575,7 +2452,6 @@ with map_column:
         selected_building=st.session_state.selected_building,
         truck_route=truck_route_frame,
         truck_route_mode=truck_route_mode,
-        continue_after_unload=continue_after_unload,
     )
 
     map_data = st_folium(
@@ -2622,25 +2498,6 @@ with chat_column:
         "اسأل عن المباني والحاويات والنفايات والمسارات."
     )
 
-    if selected_operation:
-        operation_key, operation = selected_operation
-        key_suffix = "_".join(map(str, operation_key))
-        if st.button("ورّجيني الجولة المختارة", key="quick_trip_" + key_suffix):
-            distance = operation["optimized_m"]
-            description = f"{distance/1000:.2f} كم حتى الصيرفي" if distance is not None else "في وصلات متعذّرة"
-            st.info(f"الجولة المرقّمة على الخريطة · {len(operation['stops'])} وقفة · {description}.")
-        if st.button("كم ضل وقفة؟", key="quick_pending_" + key_suffix):
-            progress = daily_status(service_date)
-            values = [progress.get((*operation_key, stop["seq"])) for stop in operation["stops"]]
-            st.info(f"{values.count(None)} وقفة بانتظار الجمع · {values.count('blocked')} متعذّرة · {values.count('done')} منجزة.")
-        if st.button("طريق الصيرفي من آخر وقفة", key="quick_sayrafi_" + key_suffix):
-            last_leg = operation["outbound"][-1]
-            if "error" in last_leg:
-                st.error("تعذّر حساب الطريق من آخر وقفة إلى الصيرفي.")
-            else:
-                st.session_state.operation_shortcut = (operation_key, last_leg)
-                st.rerun()
-
     chat_container = st.container(height=570)
 
     with chat_container:
@@ -2678,7 +2535,6 @@ with chat_column:
                     run_assistant(
                         st.session_state.chat_history[:-1],
                         question,
-                        route_mode=truck_route_mode,
                     )
                 )
 
@@ -2747,7 +2603,6 @@ with chat_column:
                     run_assistant(
                         st.session_state.chat_history[:-1],
                         pending,
-                        route_mode=truck_route_mode,
                     )
                 )
 

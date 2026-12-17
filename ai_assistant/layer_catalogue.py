@@ -1,4 +1,4 @@
-import sqlite3
+﻿import sqlite3
 from pathlib import Path
 
 
@@ -37,7 +37,6 @@ def get_layer_catalogue(gpkg_path=GPKG_PATH):
         FROM gpkg_contents c
         LEFT JOIN gpkg_geometry_columns g
         ON c.table_name = g.table_name
-        WHERE c.table_name <> 'zahrat_al_finjan'
         ORDER BY c.table_name
     """
 

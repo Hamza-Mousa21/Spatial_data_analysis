@@ -333,7 +333,7 @@ function roadSegment(from, to) {
 // Stop order of one area, from real road distances. The depot and every stop
 // give one weighted distance table. Nearest neighbour makes a first tour, then
 // single stops move to a shorter place while the tour keeps shrinking.
-function orderStops(stops) {
+export function orderStops(stops) {
   const sources = [depotNode, ...stops];
   const matrix = sources.map((node) => {
     try { return roadDistances(node); } catch { return new Map(); }

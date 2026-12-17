@@ -42,15 +42,15 @@ def get_container_summary() -> dict:
 
 
 @mcp.tool()
-def get_route_summary(mode: str = "transfer") -> dict:
-    """Get route statistics. Use transfer for trips via Al-Sairafi or collection for the depot-only plan."""
-    return read_route_summary(mode)
+def get_route_summary() -> dict:
+    """Get statistics about waste collection truck routes in Nablus."""
+    return read_route_summary()
 
 
 @mcp.tool()
-def get_truck_routes(truck_id: int, mode: str = "transfer") -> dict:
-    """Get truck trips and ordered stops. Use transfer for trips via Al-Sairafi or collection for the depot-only plan."""
-    return read_truck_routes(truck_id, mode)
+def get_truck_routes(truck_id: int) -> dict:
+    """Get all collection trips assigned to a specific truck."""
+    return read_truck_routes(truck_id)
 
 
 @mcp.tool()

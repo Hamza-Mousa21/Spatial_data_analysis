@@ -9,6 +9,7 @@ import roads from './data/roads.json';
 import depot from './data/depot.json';
 import proposed from './data/planned_coverage.json';
 import population from './data/pop_grid.json';
+import governorate from './data/nablus_governorate.json';
 import './style.css';
 
 const initialPlaces = {transfer:{name:'محطة الصيرفي',point:[35.30566,32.23814]},landfill:{name:'مكب زهرة الفنجان',point:[35.207831,32.379858]}};
@@ -58,7 +59,7 @@ function Arrows({geometry,step=45,className='route-arrow'}){
   }
   return <g>{marks}</g>;
 }
-function RouteEnds({geometry}){
+function RouteEnds({geometry,endLabel}){
   const parts=lines(geometry).filter(part=>part.length);
   if(!parts.length)return null;
   const start=xy(parts[0][0]);
@@ -74,18 +75,21 @@ function RouteEnds({geometry}){
     <text x={start[0]} y={start[1]-18} textAnchor="middle" className="route-end-label">بداية</text>
     <circle cx={end[0]} cy={end[1]} r={13} className="route-end-halo"/>
     <circle cx={end[0]} cy={end[1]} r={7} className="route-end"><title>نهاية المسار</title></circle>
-    <text x={end[0]} y={end[1]-18} textAnchor="middle" className="route-end-label">{loops?'آخر وقفة':'نهاية'}</text>
+    <text x={end[0]} y={end[1]-18} textAnchor="middle" className="route-end-label">{loops?(endLabel||'آخر وقفة'):(endLabel||'نهاية')}</text>
   </g>;
 }
 const initialView = extent([[35.210,32.198],[35.325,32.255]]);
 const mapLayers = [
+  ['governorate','حدود محافظة نابلس','#64748b'],
   ['boundary','حدود نابلس','#7a8a7c'],['structural','المخطط الهيكلي · استخدامات الأرض','#5b6f9c'],
   ['population','كثافة السكان التقديرية','#e19749'],
   ['roads','شبكة الطرق','#a2a89f'],['sites','الحاويات المقترحة','#247f72'],
-  ['route','خط الجولة','#086aab'],['stops','وقفات الجمع','#017a91'],
+  ['route','خط الجولة','#0b5f57'],['stops','وقفات الجمع','#017a91'],
   ['calculated','المسار المحسوب','#7946a4'],['destinations','وجهات التفريغ','#865825'],
   ['areas','مناطق الخدمة','#b4472b'],['area-route','مسار المنطقة','#0f766e'],
+  ['garbage','مناطق النفايات الكلية الجديدة','#c2410c'],
 ];
+const coverNames = {open_unmapped:'أرض مفتوحة',scrub:'شجيرات حرجية',quarry:'محجر',industrial:'صناعي',agriculture:'زراعي'};
 function extent(points,pad=45){
   const coords=points.map(xy);
   if(!coords.length)return initialView;
@@ -161,8 +165,11 @@ function App(){
   const [planTry,setPlanTry] = useState(0);
   const [base,setBase] = useState(150);
   const [comparison,setComparison] = useState(200);
+  const [waste,setWaste] = useState(null);
+  const [wasteError,setWasteError] = useState('');
   useEffect(()=>{api('places').then(setPlaces).catch(()=>{});},[]);
   useEffect(()=>{api('areas').then(data=>setAreas(data.areas)).catch(()=>{});},[]);
+  useEffect(()=>{api('garbage-areas').then(setWaste).catch(e=>setWasteError(e.message));},[]);
   useEffect(()=>{
     if(hidden.structural||plan||planBusy) return;
     setPlanBusy(true);setPlanError('');
@@ -290,9 +297,13 @@ function App(){
     }catch(e){setProblem(e.message);}finally{setAreaBusy(false);}
   }
   async function ask(e){
-    e.preventDefault();setBusy(true);setAnswer('');
+    e.preventDefault();
+    return runAsk(question);
+  }
+  async function runAsk(text){
+    setBusy(true);setAnswer('');
     try{
-      const result=await api('assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question,startNode,startCoord})});
+      const result=await api('assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:text,startNode,startCoord})});
       setAnswer(result.answer);
       if(result.map?.truck){
         selectTruck(result.map.truck,result.map.wave,result.map.trip);
@@ -317,6 +328,10 @@ function App(){
       } else if(result.map?.layer==='destinations'){
         setTab('transfer');resetMap('transfer');show('destinations');
         setView(extent(Object.values(places).map(p=>p.point)));
+      } else if(result.map?.layer==='garbage'){
+        setTab('planning');show('garbage');
+        const list=result.map.areas||[];
+        if(list.length)setView(extent(list.flatMap(a=>lines(a.polygon).flat()),160));
       }
       else if(result.map?.layer){
         setTab('planning');setLayer(result.map.layer==='coverage'?'coverage':'sites');resetMap();
@@ -411,6 +426,7 @@ function App(){
         <div className="map-workspace">
           <svg viewBox={view.join(' ')} aria-label="خريطة طبقات نابلس" onPointerDown={startPan} onPointerMove={pan} onClick={mapClick} onLostPointerCapture={()=>{drag.current=null;}}>
             <StreetMap view={view}/>
+            {visible('governorate') && governorate.features.flatMap(f=>lines(f.geometry)).map((p,i)=><polygon key={'gov'+i} points={line(p)} className="governorate"/>)} 
             {visible('boundary') && boundary.features.flatMap(f=>lines(f.geometry)).map((p,i)=><polygon key={i} points={line(p)} className="boundary"/>)}
             {visible('population') && population.features.filter(f=>f.properties.pop>0).map(f=>{
               const count=f.properties.pop;
@@ -421,6 +437,8 @@ function App(){
             {visible('roads') && roads.map((p,i)=><polyline key={i} points={line(p)} className="road"/>)}
             {visible('structural') && planZones && planZones.filter(z=>z.box[0]<view[0]+view[2]&&z.box[2]>view[0]&&z.box[1]<view[1]+view[3]&&z.box[3]>view[1]).map(z=><polygon key={'plan'+z.id} points={pxLine(z.ring)} data-identify="" className="plan-zone" style={{fill:z.color,stroke:z.color}}
               onClick={()=>setInfo([z.name, number(z.dunum)+' دونم'+(z.year?' · مصدق '+z.year:'')])}><title>{z.name}</title></polygon>)}
+            {visible('garbage') && waste?.areas?.map(a=>lines(a.polygon).map((p,i)=><polygon key={'garbage'+a.id+'-'+i} points={line(p)} data-identify="" className="waste-area" onClick={()=>setInfo([a.name,number(a.servedPopulation)+' نسمة · '+number(a.servedWasteKgDay)+' كغم/يوم ضمن '+number(a.serviceRadiusM)+' م · '+a.landUse])}><title>{a.name}</title></polygon>))}
+            {visible('garbage') && waste?.areas?.map(a=>{const [cx,cy]=xy(a.center);return <g key={'garbage-label'+a.id}><circle cx={cx} cy={cy} r={5} className="waste-dot"><title>{a.name}</title></circle><text x={cx} y={cy-7} textAnchor="middle" className="waste-label">منطقة نفايات {number(a.id)}</text></g>;})}
             {visible('areas') && areas.filter(a=>areaShown(a.id)).map(a=>lines(a.polygon.geometry).map((p,i)=><polygon key={'area'+a.id+'-'+i} points={line(p)} data-area={a.id} className={areaPick===a.id?'area picked':'area'} style={{fill:areaColor(a.id),stroke:areaColor(a.id)}} onClick={()=>pickArea(a.id)}><title>{a.name}</title></polygon>))}
             {visible('area-route') && areaPath && lines(areaPath).map((p,i)=><polyline key={'arc'+i} points={line(p)} className="area-route-casing"/>)}
             {visible('area-route') && areaPath && lines(areaPath).map((p,i)=><polyline key={'ar'+i} points={line(p)} className={track && i<trackStep?'area-route done':'area-route'}/>)}
@@ -435,13 +453,14 @@ function App(){
               const describe=()=>{if(tab==='planning')setSelected(f);setInfo(['موقع مقترح '+number(i+1),p.rank ? number(p.gain)+' ساكنًا إضافيًا' : number(p.bins??p.bins_here)+' حاويات · '+number(p.pop)+' ساكنًا تقديريًا']);};
               return mark(f,result?'site result-site':tab==='driver'?'site muted-site':'site',describe,String(i+1),result?7:layer==='containers'?1.6:4);
             })}
-            {tab==='driver' && visible('route') && lines(route.geometry).map((p,i)=><polyline key={i} points={line(p)} className="route"/>)}
-            {tab==='driver' && visible('route') && checkedTrip?.geometry && lines(checkedTrip.geometry).map((p,i)=><polyline key={i} points={line(p)} className="verified-route"/>)}
+            {tab==='driver' && visible('route') && lines(route.geometry).map((p,i)=><polyline key={'rc'+i} points={line(p)} className="area-route-casing"/>)} 
+            {tab==='driver' && visible('route') && lines(route.geometry).map((p,i)=><polyline key={'r'+i} points={line(p)} className="area-route"/>)} 
+            {tab==='driver' && visible('route') && <Arrows geometry={route.geometry}/>} 
+            {tab==='driver' && visible('route') && checkedTrip?.geometry && lines(checkedTrip.geometry).map((p,i)=><polyline key={'v'+i} points={line(p)} className="verified-route"/>)}
             {tab==='driver' && visible('stops') && ordered.map(f=>mark(f,gapStops.has(f.properties.seq)?'stop gap':active===f?'active':'stop '+(status[key+'-'+f.properties.seq]||''),()=>{setSelected(f.properties.seq);setInfo(['وقفة '+number(f.properties.seq),number(f.properties.bins)+' حاويات']);},'وقفة '+f.properties.seq,active===f?7:4))}
             {visible('calculated') && disposal[alternative] && lines(disposal[alternative].geometry).map((p,i)=><polyline key={'dc'+i} points={line(p)} className="disposal-casing"/>)}
             {visible('calculated') && disposal[alternative] && lines(disposal[alternative].geometry).map((p,i)=><polyline key={'d'+i} points={line(p)} className="disposal"/>)}
             {visible('destinations') && Object.values(places).map(({point,name})=>mark({geometry:{coordinates:point}},'destination',()=>setInfo([name,point[1].toFixed(5)+'° N · '+point[0].toFixed(5)+'° E']),name,7))}
-            {visible('destinations') && tab==='driver' && mark(depot.features[0],'destination',()=>setInfo(['بداية الجولة','نقطة الانطلاق المخططة']),'نقطة انطلاق الجولة المخططة',5)}
             {visible('destinations') && Object.values(places).map(p=>{const [x,y]=xy(p.point);return <text key={p.name} x={x-11} y={y-12} textAnchor="end" direction="ltr" className="place-label">{p.name}</text>;})}
             {visible('structural') && !planZones && (planError
               ? <g className="plan-wait plan-error"><text x={view[0]+view[2]/2} y={view[1]+view[3]/2-7} textAnchor="middle">{planError}</text><text x={view[0]+view[2]/2} y={view[1]+view[3]/2+13} textAnchor="middle" className="plan-hint">تحقق من الاتصال وأعد المحاولة</text></g>
@@ -451,6 +470,7 @@ function App(){
               const [cx,cy]=xy([ring.reduce((s,p)=>s+p[0],0)/ring.length,ring.reduce((s,p)=>s+p[1],0)/ring.length]);
               return <text key={'label'+a.id} x={cx} y={cy} textAnchor="middle" className="area-label" onClick={()=>pickArea(a.id)} style={{cursor:'pointer'}}>{a.id}</text>;
             })}
+            {tab==='driver' && visible('route') && <RouteEnds geometry={route.geometry} endLabel="نهاية الجولة"/>}
           </svg>
           <details className="layer-panel"><summary>طبقات الخريطة</summary>
             {mapLayers.map(([id,label,color])=><label key={id}><input type="checkbox" checked={visible(id)} onChange={()=>setHidden(previous=>({...previous,[id]:!previous[id]}))}/><i style={{background:color}}/>{label}</label>)}
@@ -473,6 +493,7 @@ function App(){
             </details>}
           </details>
           {visible('area-route') && areaPath && <div className="route-legend"><span><i className="legend-start"/>بداية</span><span><i className="legend-end"/>آخر وقفة</span><span><i className="legend-line"/>المسار</span></div>}
+          {tab==='driver' && visible('route') && <div className="route-legend"><span><i className="legend-start"/>بداية</span><span><i className="legend-end"/>نهاية الجولة</span><span><i className="legend-line"/>المسار</span></div>}
           {visible('area-route') && areaPath && track && <div className="track-panel"><button onClick={()=>setTrackStep(s=>Math.max(0,s-1))} disabled={trackStep<=0}>السابق</button><span>{trackLabel}</span><button onClick={()=>setTrackStep(s=>Math.min(track.length-1,s+1))} disabled={trackStep>=track.length-1}>التالي</button></div>}
           <div className="zoom"><button onClick={()=>zoom(.8)} aria-label="تكبير">+</button><button onClick={()=>zoom(1.25)} aria-label="تصغير">−</button><button onClick={()=>setView(tab==='transfer'?extent(Object.values(places).map(p=>p.point)):initialView)} aria-label="إعادة ضبط الخريطة">⌂</button></div>
           {info&&<div className="feature-info"><button onClick={()=>setInfo(null)} aria-label="إغلاق التفاصيل">×</button><b>{info[0]}</b><small>{info[1]}</small></div>}
@@ -483,7 +504,9 @@ function App(){
         {tab==='driver' && <section className="card"><h2>جولات التوزيع الحالي</h2><p>{number(routes.features.length)} جولة مقترحة. رقم الشاحنة هون معرّف تخطيطي للجولة.</p><div className="fields"><label>الشاحنة<select value={truck} onChange={e=>selectTruck(Number(e.target.value))}>{trucks.map(n=><option key={n} value={n}>شاحنة {number(n)}</option>)}</select></label>
           <label>الجولة<select value={key} onChange={e=>{setTrip(e.target.value);setSelected(null);resetMap();}}>{trips.map(({properties:p})=><option key={tripKey(p)} value={tripKey(p)}>موجة {number(p.wave)} • رحلة {number(p.trip)}</option>)}</select></label></div>
           <div className="metrics"><div><b>{number(ordered.length)}</b><small>وقفة</small></div><div><b>{number(c.km)}</b><small>كم مخططة</small></div><div><b>{number(progress)}</b><small>تم جمعها</small></div></div>
-          <p>{number(c.bins)} حاوية · {number(c.kg)} كغم تقديريًا · المسافة من نقطة الانطلاق لآخر وقفة.</p>
+          <p>{number(c.bins)} حاوية · {number(c.kg)} كغم تقديريًا · قيادة {number(c.driveMinutes ?? Math.ceil(c.km*3))} دقيقة · جمع {number(c.collectionMinutes ?? (ordered.length+2*c.bins))} دقيقة · المجموع {number(c.minutes ?? Math.ceil(c.km*3+10+ordered.length+2*c.bins))} دقيقة.</p>
+          <p>نقطة البداية: مستودع بلدية نابلس · نقطة النهاية: آخر وقفة (وقفة {number(ordered.at(-1)?.properties.seq ?? ordered.length)}) ثم العودة إلى المستودع.</p>
+          <p>وصلات ضيقة {number(c.narrowStreets ?? 0)} · إشارات مرور {number(c.trafficLights ?? 0)}. يتجنّبها المسار إذا وجد طريقًا بديلًا.</p>
           {active && <div className="next"><small>{active===next?'الوقفة التالية':'الوقفة المحددة'}</small><h3>وقفة {number(active.properties.seq)}</h3><p>{number(active.properties.bins)} حاويات · {statusText[status[key+'-'+active.properties.seq]]||'بانتظار الجمع'}</p>
           <div className="actions"><button disabled={saving} className="primary" onClick={()=>changeStatus(active.properties.seq,'done')}>تم الجمع</button><button disabled={saving} onClick={()=>changeStatus(active.properties.seq,'blocked')}>تعذّر الوصول</button>{status[key+'-'+active.properties.seq]&&<button disabled={saving} onClick={()=>changeStatus(active.properties.seq,'')}>إعادة فتح</button>}</div></div>}
           <details><summary>الوقفات بالترتيب</summary><ol>{ordered.map(f=><li key={f.properties.seq}><button onClick={()=>setSelected(f.properties.seq)}>وقفة {number(f.properties.seq)} · {statusText[status[key+'-'+f.properties.seq]]||'بانتظار الجمع'}</button></li>)}</ol></details>
@@ -502,6 +525,31 @@ function App(){
             const assignedRoute=routes.features.find(f=>tripKey(f.properties)===tripKey(assigned));
             setView(extent(lines(assignedRoute.geometry).flat()));
           }}>افتح جولة الموقع المختار</button>}
+          <div className="next waste-panel">
+            <h3>مناطق النفايات الكلية الجديدة (طمر وحرق مرخص)</h3>
+            {waste ? <>
+              <p>{number(waste.areas.length)} مناطق داخل محافظة نابلس، اختيرت بقواعد الاقتران (Apriori) وبشروط من مصادر فلسطينية ومنشورة. الموقع للطمر الصحي والحرق الخاضع للرقابة، والحرق المكشوف ممنوع.</p>
+              {waste.areas.map(a=><div key={a.id} className="waste-item">
+                <b>{a.name}</b>
+                <small>{number(a.distanceToNablusKm)} كم من مدينة نابلس · {coverNames[a.landCover]||a.landCover} · الميل {number(a.slopePercent)}٪ · البعد عن السكن {number(a.builtUpM)} م · عن الطريق الرئيسي {number(a.mainRoadM)} م · الأرض {number(a.areaHectares)} هكتار</small>
+                <details><summary>الشروط المقاسة والمصادر</summary>
+                  <ul className="criteria-list">{a.criteria.map(c=><li key={c.id} className={c.pass?'pass':'fail'}>{c.pass?'✓':'✗'} {c.label}: {c.measured} {c.unit} — المطلوب {c.requirement} <small>({c.sourceShort})</small></li>)}</ul>
+                  {a.matchedRules?.length>0&&<small>قواعد الاقتران المطابقة: {a.matchedRules.join('؛ ')}</small>}
+                </details>
+                <button className="why-btn" onClick={()=>{const q='لماذا اخترت '+a.name+'؟';setQuestion(q);runAsk(q);}} disabled={busy}>اسأل المساعد: لماذا هذه المنطقة؟</button>
+              </div>)}
+              <button className="wide" onClick={()=>{show('garbage','governorate');setView(extent([...waste.areas.flatMap(a=>lines(a.polygon).flat()),...governorate.features.flatMap(f=>lines(f.geometry)).flat()],60));}}>أظهر المنطقتين وحدود المحافظة</button>
+              <details><summary>أهم قواعد الاقتران (من {number(waste.ruleCount)})</summary>
+                <ol>{waste.rules.slice(0,6).map((r,i)=><li key={i}><small>{r.antecedent.join(' + ')} ← {r.consequent.join(' + ')} · ثقة {number(r.confidencePercent)}٪ · رفع {number(r.lift)}</small></li>)}</ol>
+                <small>الثقة = احتمال النتيجة عند تحقق الشرط. الرفع = قوة الارتباط. طرق Apriori على الخلايا المرشحة ({number(waste.transactions)} خلية ٥٠٠ م). الخلايا عالية الأولوية: {number(waste.highPriority?.cells ?? 0)}.</small>
+              </details>
+              <details><summary>المصادر والشروط القانونية</summary>
+                <ul className="criteria-list">{waste.sources.map(s=><li key={s.id}><a href={s.url} target="_blank" rel="noreferrer">{s.short}</a> — {s.org} ({s.year}) <small>{s.type}</small></li>)}</ul>
+                <small>الأرقام العددية (1500 م عن السكن، 100 م عن الأودية، 360 م عن الآبار والينابيع، 300 م عن الآثار، 500 م إلى 3 كم عن الطريق الرئيسي، الميل حتى 15٪) شروط نموذج منشور في الضفة الغربية وليست قانونًا وطنيًا موحدًا. المشروع يحتاج تقييم أثر بيئي وموافقة سلطة جودة البيئة. لا يوجد موقع مناسب داخل حدود مدينة نابلس (13.9 كم²) لأن أبعد أرض مفتوحة فيها تبعد 200 م فقط عن الأبنية.</small>
+              </details>
+              <small>المصدر: OpenStreetMap (المباني والطرق والأودية والآبار والينابيع والمحميات والآثار واستخدام الأرض)، حدود محافظة نابلس من OSM، الارتفاع والميل من Open-Meteo/Copernicus DEM، والشروط من المصادر المذكورة. النطاق التخطيطي دائرة نصف قطرها {number(waste.parameters?.planningRadiusM ?? 400)} م داخل المحافظة.</small>
+            </> : <small>{wasteError||'جاري حساب مناطق النفايات…'}</small>}
+          </div>
           <button className="wide" disabled={areaBusy} onClick={showAreas}>{areaBusy?'جاري التقسيم…':'قسّم المدينة إلى مناطق خدمة'}</button>
           {areas.length>0&&<p>{number(areas.length)} منطقة خدمة · {number(areas.reduce((s,a)=>s+(a.containers||0),0))} حاوية · {number(areas.reduce((s,a)=>s+(a.trucksAlone||0),0))} شاحنة إذا كان لكل منطقة شاحنة.</p>}
           {areas.length>0&&<div className="next">
